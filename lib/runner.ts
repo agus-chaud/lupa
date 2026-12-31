@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -56,4 +57,25 @@ export function sinLineasLupa(hook: string): string {
       return true;
     })
     .join("\n");
+}
+
+function gitTexto(cwd: string, args: string[]): string {
+  try {
+    return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return "";
+  }
+}
+
+// Dónde mira git los hooks de este repo. null si cwd no está dentro de un repo: ahí Lupa no crea nada.
+// Usa la carpeta común del repo, así que anda desde subcarpetas y worktrees. Si hay core.hooksPath
+// (husky y parecidos), git ignora .git/hooks y Lupa no escribe: avisa.
+export function hooksDelRepo(cwd: string): { dir: string; hooksPath: string } | null {
+  if (gitTexto(cwd, ["rev-parse", "--is-inside-work-tree"]) !== "true") return null;
+  const hooksPath = gitTexto(cwd, ["config", "--get", "core.hooksPath"]);
+  const raiz = gitTexto(cwd, ["rev-parse", "--show-toplevel"]) || cwd;
+  if (hooksPath) return { dir: resolve(raiz, hooksPath), hooksPath };
+  const common = gitTexto(cwd, ["rev-parse", "--git-common-dir"]);
+  if (!common) return null;
+  return { dir: resolve(cwd, common, "hooks"), hooksPath: "" };
 }

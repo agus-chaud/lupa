@@ -1,4 +1,5 @@
 import { analyzeChange, GithubError } from "@/lib/analyze";
+import { aceptarIdentidad, claveLimite } from "@/lib/demo-acceso";
 import { allowAnalyze } from "@/lib/limit";
 import { sampleDiff, sampleReport } from "@/lib/samples";
 import { isLevel } from "@/lib/types";
@@ -17,8 +18,14 @@ function enteroUmbral(value: unknown, fallback: number): number {
 export async function POST(request: Request) {
   const identity = await requireIdentity(request);
   if (identity instanceof Response) return identity;
+  if (!aceptarIdentidad(identity)) {
+    return Response.json(
+      { error: "Esta demo necesita la puerta de identidad de Cursor. Para abrirla sin login, el dueño tiene que definir LUPA_DEMO_SIN_LOGIN=1." },
+      { status: 401, headers: { "cache-control": "private, no-store" } },
+    );
+  }
 
-  if (!allowAnalyze(identity.sub)) {
+  if (!allowAnalyze(claveLimite(identity, request)) || (identity.simulated && !allowAnalyze("simulado:total", 200))) {
     return Response.json(
       { error: "Demasiados análisis seguidos. Esperá un rato y probá de nuevo." },
       { status: 429, headers: { "cache-control": "private, no-store" } },

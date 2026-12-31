@@ -38,7 +38,7 @@ claude --plugin-dir ./plugins/lupa-claude
 
 Después, en la sesión:
 
-- El hook `Stop` corre solo cuando Claude termina el turno. Si hay un diff, Lupa no llama a ninguna API: le pide a **la misma sesión** que escriba el informe. Claude Code sigue el turno cuando el hook devuelve `decision: "block"` y un `reason`. Ese texto, más `.lupa/pedido.md`, lleva el diff, el triaje y la plantilla. El agente escribe `.lupa/informe-agente.json` y Lupa lo renderiza.
+- El hook `Stop` corre solo cuando Claude termina el turno. Si hay un diff, Lupa no llama a ninguna API: le pide a **la misma sesión** que escriba el informe. Claude Code sigue el turno cuando el hook devuelve `decision: "block"` y un `reason`. Ese texto lleva el índice de hunks y la ruta de `.lupa/pedido.md`, que tiene el diff, el triaje y la plantilla. El agente escribe `.lupa/informe-agente.json` y Lupa lo renderiza.
 - `/lupa:revisar` hace el mismo pedido a mano: preparar, dejar que la sesión escriba el JSON, renderizar.
 - `/lupa:nivel junior` (o `semi`, o `senior`) guarda el nivel de partida en `~/.lupa/perfil.json`.
 - `/lupa:cobertura` muestra cuántas líneas críticas revisaste.
@@ -65,15 +65,14 @@ codex plugin marketplace add ./
 
 Hace falta Node 20 o superior.
 
-El plugin de Cursor y de la ventana de agentes de Grok Build vive en `plugins/lupa-cursor`. Copialo a la carpeta de plugins locales y recargá la ventana:
+El plugin de Cursor y de la ventana de agentes de Grok Build vive en `plugins/lupa-cursor`. El `dist/` ya viene armado, así que no hace falta `npm install`. Copialo a la carpeta de plugins locales y recargá la ventana:
 
 ```bash
-npm run bundle
 mkdir -p ~/.cursor/plugins/local
 cp -R plugins/lupa-cursor ~/.cursor/plugins/local/lupa
 ```
 
-Después, en Cursor o en Grok Build: Developer: Reload Window. Los comandos `revisar`, `recorrido`, `nivel` y `cobertura` aparecen en el plugin.
+Después, en Cursor o en Grok Build: Developer: Reload Window. Los comandos `revisar`, `recorrido`, `nivel` y `cobertura` aparecen en el plugin. Si el cliente no reemplaza `${CURSOR_PLUGIN_ROOT}` dentro de un comando, el comando usa la ruta que el primer hook deja en `~/.lupa/ruta-cursor`. Lo mismo hace Codex con `~/.lupa/ruta-codex`.
 
 Si preferís hooks de proyecto, sin instalar el plugin:
 
@@ -89,13 +88,13 @@ Cambiá `${CURSOR_PLUGIN_ROOT}` por la ruta absoluta de `plugins/lupa-cursor`.
 - `beforeShellExecution` avisa si un `git commit` deja líneas críticas sin revisar, también cuando el comando trae opciones como `git -c ... commit`. En modo `bloquear`, niega el comando.
 - En Claude Code, Codex y la terminal de Grok Build, el modo `bloquear` niega el commit con el esquema de cada cliente.
 
-En la terminal de Grok Build, generá el hook con la ruta absoluta del script:
+En la terminal de Grok Build, generá el hook con la ruta absoluta del script. Desde este repo, pasale la carpeta de tu proyecto:
 
 ```bash
-npm run hook-grok
+npm run hook-grok -- /ruta/a/tu/proyecto
 ```
 
-Eso escribe `.grok/hooks/lupa.json` con la ruta absoluta de `plugins/lupa-cursor/scripts/lupa.sh`. El archivo de ejemplo en `plugins/lupa-cursor/grok/lupa.json` trae un marcador y no sirve copiado tal cual: Grok resuelve las rutas relativas respecto del JSON, no respecto de la raíz del repo. Después confiá la carpeta con `/hooks-trust`. La terminal también lee `.cursor/hooks.json`. El soporte de la terminal es experimental: según su [doc de hooks](https://docs.grok.com/build/features/hooks), solo `PreToolUse` y `UserPromptSubmit` pueden frenar algo, así que el `Stop` no puede seguir el turno. Ahí Lupa renderiza en el momento el triaje heurístico, sin la explicación del agente. Para la explicación, usá el comando `revisar`.
+También podés correrlo desde tu proyecto con `npm --prefix /ruta/a/lupa run hook-grok`. Eso escribe `.grok/hooks/lupa.json` en tu proyecto, con la ruta absoluta de `plugins/lupa-cursor/scripts/lupa.sh`. El archivo de ejemplo en `plugins/lupa-cursor/grok/lupa.json` trae un marcador y no sirve copiado tal cual: Grok resuelve las rutas relativas respecto del JSON, no respecto de la raíz del repo. Después confiá la carpeta con `/hooks-trust`. La terminal también lee `.cursor/hooks.json`, así que en un mismo proyecto usá uno solo de los dos: con los dos, Lupa correría dos veces en cada evento. El soporte de la terminal es experimental: según su [doc de hooks](https://docs.grok.com/build/features/hooks), solo `PreToolUse` y `UserPromptSubmit` pueden frenar algo, así que el `Stop` no puede seguir el turno. Ahí Lupa renderiza en el momento el triaje heurístico, sin la explicación del agente. Para la explicación, usá el comando `revisar`.
 
 Si preferís no instalar el plugin, podés apuntar un hook de usuario. En `~/.codex/hooks.json`:
 
@@ -140,6 +139,7 @@ npx tsx cli/lupa.ts cobertura
 npx tsx cli/lupa.ts precommit --instalar
 npx tsx cli/lupa.ts config precommit bloquear
 npx tsx cli/lupa.ts config recorrido grandes
+npx tsx cli/lupa.ts config abrir grandes
 npx tsx cli/lupa.ts config umbral lineas 150
 npx tsx cli/lupa.ts recorrido
 ```
@@ -148,13 +148,21 @@ El perfil vive en `~/.lupa/perfil.json`. El botón **Esto ya lo sé** y las resp
 
 Cada hunk crítico se puede marcar como revisado. Lupa guarda eso por huella del hunk en `.lupa/revisiones.json` y muestra algo como `Revisaste 4 de 6 líneas críticas`. El informe del plugin se abre en `http://127.0.0.1` para que esos botones escriban en disco.
 
-El chequeo de pre-commit se instala solo en el primer hook o en el primer `revisar`. Lupa deja una sola línea marcada con `# lupa-precommit` y, la primera vez, avisa por stderr qué instaló. Por defecto avisa y no bloquea: si el chequeo falla, el commit sigue. Si desinstalás o movés el plugin, la línea no encuentra el script y el commit sigue igual. `lupa config precommit apagado` saca solo la línea de Lupa. `lupa config precommit bloquear` hace fallar el commit cuando quedan líneas críticas. `lupa config precommit apagado` lo saca. `avisar` lo vuelve a dejar en aviso.
+El chequeo de pre-commit se instala solo en el primer hook o en el primer `revisar`. Lupa deja una sola línea marcada con `# lupa-precommit` y, la primera vez, avisa por stderr qué instaló. Por defecto avisa y no bloquea: si el chequeo falla, el commit sigue. Si desinstalás o movés el plugin, la línea no encuentra el script y el commit sigue igual. `lupa config precommit bloquear` hace fallar el commit cuando quedan líneas críticas. `lupa config precommit apagado` saca solo la línea de Lupa. `avisar` lo vuelve a dejar en aviso.
+
+Lupa instala el hook solo dentro de un repo git, en la carpeta de hooks del repo, aunque el agente trabaje en una subcarpeta o en un worktree. Si el repo usa `core.hooksPath` (por ejemplo, con husky), git no lee `.git/hooks`: Lupa no escribe nada y avisa una vez. Para sumarlo, agregá `lupa precommit` a tu hook de pre-commit.
+
+El pre-commit cuenta lo que ya juzgó el último informe, el del agente si lo hubo. La heurística solo decide sobre lo que el informe nunca vio. Una revisión se guarda por archivo y contenido, así que sigue valiendo con staging parcial. Todo hunk que pida el pre-commit se puede marcar con `lupa marcar`, aunque no esté en el informe.
 
 El informe del plugin se abre en `http://127.0.0.1` con un token local. El diff que mira Lupa no incluye `.lupa/` ni `.tours/`. Lupa agrega `.lupa/` y `.tours/lupa.tour` a `.git/info/exclude` en el primer uso, así un `git add -A` no sube tus prompts ni los informes. No toca tu `.gitignore`.
 
-En los hooks, Lupa mira solo lo que cambió en el turno: el working tree, o los commits que hizo el agente desde que mandaste el prompt. Nunca pide un informe de commits viejos. `lupa revisar` a mano sí cae a los commits desde `main` o al último commit si el árbol está limpio.
+En los hooks, Lupa mira solo lo que cambió en el turno: el working tree, o los commits que hizo el agente desde que mandaste el prompt. De los archivos no trackeados, entran solo los que se crearon o cambiaron durante el turno. Nunca pide un informe de commits viejos.
 
-El informe marca **Fuera de lo pedido** cuando el cambio toca archivos, refactors o extras que el pedido original no menciona. En el plugin, Lupa lee ese pedido del hook de prompt o del transcript. En la demo, lo pegás en el campo opcional.
+Lupa le pide el informe al agente solo si el cambio tiene hunks críticos, trampas, archivos en un lenguaje sin reglas o es grande. Un cambio chico sin nada de eso se queda con el triaje heurístico, sin turno extra. En Claude Code deja una línea en el chat. El informe se abre en el navegador solo en cambios grandes. Cambialo con `lupa config abrir nunca|grandes|siempre`.
+
+El pedido que le manda Lupa al agente lleva la ruta de `.lupa/pedido.md` y el índice de hunks, no el diff. En Codex ese texto llega como si fuera un prompt tuyo, y un archivo del diff podría traer instrucciones. `lupa revisar` a mano sí cae a los commits desde `main` o al último commit si el árbol está limpio.
+
+El informe marca **Fuera de lo pedido** cuando el cambio toca archivos, refactors o extras que el pedido original no menciona. En el plugin, Lupa lee ese pedido del hook de prompt o del transcript, y compara solo contra el pedido del turno actual de esa sesión. En la demo, lo pegás en el campo opcional.
 
 Las trampas silenciosas siempre cuentan como líneas críticas: tests borrados o salteados, aserciones más flojas, `eslint-disable`, `@ts-ignore`, `noqa` y parientes, dependencias nuevas, y cambios de config, CI o variables de entorno. Los nombres de esos silencios son los de ESLint, TypeScript, Ruff/flake8, golangci-lint y Biome. No empaquetamos esos linters: el diff no trae el proyecto entero.
 
@@ -186,6 +194,8 @@ Variables que lee el servidor, nunca el navegador:
 - `GITHUB_TOKEN` (opcional, para el límite de uso de GitHub)
 
 La demo solo baja diffs de GitHub público.
+
+Dónde se puede hostear: la demo usa la puerta de identidad de Cursor, así que está pensada para publicarse como app de Cursor. En `npm run dev` entra un usuario simulado. En un servidor propio (Docker, Fly, `next start`) ese usuario simulado no entra salvo que definas `LUPA_DEMO_SIN_LOGIN=1`: ahí la demo queda abierta a cualquiera, con un límite de 20 análisis cada 10 minutos por IP y 200 en total, en memoria. En Vercel sin la puerta de Cursor, todo pedido da 401.
 
 ## Desarrollo
 

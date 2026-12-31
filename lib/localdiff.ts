@@ -21,16 +21,51 @@ function git(cwd: string, args: string[]): string {
   }
 }
 
-function untrackedDiff(cwd: string): string {
-  const listed = git(cwd, ["ls-files", "--others", "--exclude-standard"]);
-  const files = listed
+function listarNoTrackeados(cwd: string): string[] {
+  return git(cwd, ["ls-files", "--others", "--exclude-standard"])
     .split("\n")
     .map((line) => line.trim())
     .filter(Boolean)
-    .filter((file) => !esArtefactoLupa(file))
-    .slice(0, 40);
+    .filter((file) => !esArtefactoLupa(file));
+}
+
+function hashes(cwd: string, files: string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const existentes = files.filter((file) => existsSync(join(cwd, file)));
+  for (let i = 0; i < existentes.length; i += 200) {
+    const lote = existentes.slice(i, i + 200);
+    const lines = git(cwd, ["hash-object", "--", ...lote]).split("\n").map((line) => line.trim());
+    lote.forEach((file, index) => {
+      if (lines[index]) out.set(file, lines[index]);
+    });
+  }
+  return out;
+}
+
+// Foto de los archivos no trackeados al empezar el turno ("hash\truta" por línea). Sirve para que el diff
+// del turno no arrastre un archivo bajado o un .env.local que ya estaba ahí y el agente nunca tocó.
+export function fotoNoTrackeados(cwd: string): string {
+  const files = listarNoTrackeados(cwd).slice(0, 2000);
+  return [...hashes(cwd, files)].map(([file, hash]) => `${hash}\t${file}`).join("\n");
+}
+
+export function leerFotoNoTrackeados(texto: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const line of texto.split("\n")) {
+    const tab = line.indexOf("\t");
+    if (tab > 0) out.set(line.slice(tab + 1), line.slice(0, tab));
+  }
+  return out;
+}
+
+function untrackedDiff(cwd: string, previos?: Map<string, string>): string {
+  let files = listarNoTrackeados(cwd);
+  if (previos && previos.size) {
+    const actuales = hashes(cwd, files.slice(0, 2000));
+    files = files.filter((file) => previos.get(file) !== actuales.get(file));
+  }
   const chunks: string[] = [];
-  for (const file of files) {
+  for (const file of files.slice(0, 40)) {
     if (!existsSync(join(cwd, file))) continue;
     const piece = git(cwd, ["diff", "--no-index", "--", VACIO, file]);
     if (piece.trim()) chunks.push(piece);
@@ -48,18 +83,23 @@ export function headActual(cwd: string): string {
   return git(cwd, ["rev-parse", "--verify", "-q", "HEAD"]).trim();
 }
 
-function workingDiff(cwd: string): string {
+function workingDiff(cwd: string, previos?: Map<string, string>): string {
   const dirty = sinArtefactosLupa(git(cwd, ["diff", "HEAD", "--", ...EXCLUIR]));
-  const extra = untrackedDiff(cwd);
+  const extra = untrackedDiff(cwd, previos);
   return sinArtefactosLupa([dirty, extra].filter((part) => part.trim()).join("\n"));
 }
 
 // Para los hooks: solo lo que cambió en este turno. Si el árbol está limpio, mira los commits
-// hechos desde el HEAD que se guardó al empezar el turno, y nunca cae a commits viejos.
-export function collectTurnDiff(cwd: string, headInicio?: string): { diff: string; label: string } {
+// hechos desde el HEAD que se guardó al empezar el turno, y nunca cae a commits viejos. De los no trackeados,
+// si hay foto del inicio del turno, entran solo los que se crearon o cambiaron desde entonces.
+export function collectTurnDiff(
+  cwd: string,
+  headInicio?: string,
+  noTrackeadosInicio?: Map<string, string>,
+): { diff: string; label: string } {
   const inside = git(cwd, ["rev-parse", "--is-inside-work-tree"]).trim();
   if (inside !== "true") return { diff: "", label: "sin repo git" };
-  const working = workingDiff(cwd);
+  const working = workingDiff(cwd, noTrackeadosInicio);
   if (working.trim()) return { diff: working, label: "cambios locales sin commitear" };
   const base = (headInicio || "").trim();
   const head = headActual(cwd);

@@ -75,7 +75,8 @@ test("A3: el JSON del agente del cambio anterior se borra antes de pedir uno nue
   mkdirSync(join(dir, ".lupa"), { recursive: true });
   const viejo = join(dir, ".lupa", "informe-agente.json");
   writeFileSync(viejo, JSON.stringify({ title: "CAMBIO VIEJO", summary: "explica otra cosa" }));
-  writeFileSync(join(dir, "app.ts"), "export const n = 2;\nexport async function x() { return fetch('https://example.com'); }\n");
+  // Un cambio crítico: uno chico sin nada crítico ya no le pide el informe al agente (M7).
+  writeFileSync(join(dir, "auth.ts"), "export function requireUser() { return process.env.JWT_SECRET; }\n");
   const stop = hook(home, { hook_event_name: "Stop", cwd: dir });
   assert.match(stop, /"decision":"block"/);
   assert.equal(existsSync(viejo), false);

@@ -150,7 +150,6 @@ test("el hook de Cursor pide el informe con followup_message y el precommit se i
   writeFileSync(join(dir, "app.ts"), "export const n = 1;\n");
   execFileSync("git", ["add", "app.ts"], { cwd: dir });
   execFileSync("git", ["-c", "user.email=noreply@cursor.com", "-c", "user.name=Cursor", "commit", "-q", "-m", "init"], { cwd: dir });
-  writeFileSync(join(dir, "auth.ts"), "export function requireUser() { return process.env.JWT_SECRET; }\n");
   const env = { ...process.env, HOME: home, LUPA_NO_OPEN: "1" };
   const cli = join(process.cwd(), "node_modules", ".bin", "tsx");
   const prompt = execFileSync(cli, ["cli/lupa.ts", "hook"], {
@@ -164,6 +163,8 @@ test("el hook de Cursor pide el informe con followup_message y el precommit se i
     encoding: "utf8",
   });
   assert.match(prompt, /"continue":true/);
+  // El agente escribe después del prompt: lo que ya estaba sin trackear antes del turno no entra (M6).
+  writeFileSync(join(dir, "auth.ts"), "export function requireUser() { return process.env.JWT_SECRET; }\n");
   const stop = execFileSync(cli, ["cli/lupa.ts", "hook"], {
     cwd: process.cwd(),
     env,
@@ -192,7 +193,6 @@ test("Claude Stop pide el informe con decision block y UserPromptSubmit guarda e
   writeFileSync(join(dir, "app.ts"), "export const n = 1;\n");
   execFileSync("git", ["add", "app.ts"], { cwd: dir });
   execFileSync("git", ["-c", "user.email=noreply@cursor.com", "-c", "user.name=Cursor", "commit", "-q", "-m", "init"], { cwd: dir });
-  writeFileSync(join(dir, "auth.ts"), "export function requireUser() { return process.env.JWT_SECRET; }\n");
   const env = { ...process.env, HOME: home, LUPA_NO_OPEN: "1" };
   const cli = join(process.cwd(), "node_modules", ".bin", "tsx");
   const prompt = execFileSync(cli, ["cli/lupa.ts", "hook"], {
@@ -206,6 +206,8 @@ test("Claude Stop pide el informe con decision block y UserPromptSubmit guarda e
     encoding: "utf8",
   });
   assert.equal(prompt.trim(), "{}");
+  // El agente escribe después del prompt: lo que ya estaba sin trackear antes del turno no entra (M6).
+  writeFileSync(join(dir, "auth.ts"), "export function requireUser() { return process.env.JWT_SECRET; }\n");
   const stop = execFileSync(cli, ["cli/lupa.ts", "hook"], {
     cwd: process.cwd(),
     env,

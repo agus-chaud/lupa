@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 
@@ -74,27 +74,62 @@ export function pedidosDesdeTranscript(path: string | null | undefined, cwd = pr
   }
 }
 
-export function guardarPedido(cwd: string, prompt: string): void {
-  const text = prompt.trim().slice(0, 4000);
-  if (!esPedidoHumano(text)) return;
-  mkdirSync(join(cwd, ".lupa"), { recursive: true });
-  appendFileSync(join(cwd, ".lupa", "pedidos.jsonl"), JSON.stringify({ text, cuando: new Date().toISOString() }) + "\n", "utf8");
+const MAX_FILAS = 300;
+
+interface FilaPedido {
+  text: string;
+  cuando: string;
+  sesion: string;
 }
 
-export function leerPedidosGuardados(cwd: string): string[] {
-  const path = join(cwd, ".lupa", "pedidos.jsonl");
+function pedidosPath(cwd: string): string {
+  return join(cwd, ".lupa", "pedidos.jsonl");
+}
+
+function leerFilas(cwd: string): FilaPedido[] {
+  const path = pedidosPath(cwd);
   if (!existsSync(path)) return [];
-  const found: string[] = [];
+  const rows: FilaPedido[] = [];
   for (const line of readFileSync(path, "utf8").split("\n")) {
     if (!line.trim()) continue;
     try {
-      const row = JSON.parse(line) as { text?: string };
-      if (row.text && esPedidoHumano(row.text)) found.push(row.text);
+      const row = JSON.parse(line) as Partial<FilaPedido>;
+      if (row.text && esPedidoHumano(row.text)) {
+        rows.push({ text: row.text, cuando: String(row.cuando || ""), sesion: String(row.sesion || "") });
+      }
     } catch {
       // línea rota
     }
   }
-  return found.slice(-6);
+  return rows;
+}
+
+// Guarda el pedido de un turno, por sesión. `nuevoTurno` es el prompt que llega con UserPromptSubmit:
+// se guarda salvo que sea igual al último de la sesión. Lo que viene del transcript se guarda solo si
+// esa sesión todavía no lo tenía, así cada Stop no vuelve a sumar los mismos pedidos.
+export function guardarPedido(cwd: string, prompt: string, sesion = "", nuevoTurno = true): void {
+  const text = prompt.trim().slice(0, 4000);
+  if (!esPedidoHumano(text)) return;
+  const rows = leerFilas(cwd);
+  const deSesion = rows.filter((row) => row.sesion === sesion);
+  if (nuevoTurno ? deSesion.at(-1)?.text === text : deSesion.some((row) => row.text === text)) return;
+  mkdirSync(join(cwd, ".lupa"), { recursive: true });
+  const fila = JSON.stringify({ text, cuando: new Date().toISOString(), sesion }) + "\n";
+  if (rows.length >= MAX_FILAS + 100) {
+    const kept = rows.slice(-MAX_FILAS).map((row) => JSON.stringify(row) + "\n").join("");
+    writeFileSync(pedidosPath(cwd), kept + fila, "utf8");
+    return;
+  }
+  appendFileSync(pedidosPath(cwd), fila, "utf8");
+}
+
+// El pedido del turno actual: el último de la sesión, o el último guardado si no se sabe la sesión
+// (por ejemplo, con lupa revisar a mano). Nunca mezcla pedidos de otras sesiones.
+export function leerPedidosGuardados(cwd: string, sesion?: string): string[] {
+  const rows = leerFilas(cwd);
+  const pool = sesion ? rows.filter((row) => row.sesion === sesion) : rows;
+  const last = pool.at(-1);
+  return last ? [last.text] : [];
 }
 
 export function juntarPedidos(parts: string[]): string {

@@ -62,11 +62,11 @@ test("la cobertura cuenta líneas críticas revisadas", () => {
   assert.ok(cobertura.pendientes.length >= 1);
 });
 
-test("el pedido al agente incluye el diff, el triaje y la plantilla", () => {
+test("el pedido al agente apunta a pedido.md y al triaje, sin el diff", () => {
   const razon = razonParaSeguir("/tmp/repo", pago);
   assert.match(razon, /pedido\.md/);
   assert.match(razon, /informe-agente\.json/);
   assert.match(razon, /src\/auth\.ts/);
-  assert.match(razon, /x-debug/);
-  assert.match(razon, /dato no confiable/);
+  assert.equal(razon.includes("x-debug"), false);
+  assert.match(razon, /datos no confiables/);
 });
