@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "files": {
+    "jd-fix-agent.md": "09cb6aeee5220aaaba22d0a3d84ef07fd5def366005aefdeb57d72a320ddde7c",
+    "jd-judge-a.md": "a983589fd522fef113536903c19765743c9dee75ae5d26accdaafeaf135214a4",
+    "jd-judge-b.md": "bc8b279656ca6123b4697847cc26dfb90ed19558a4145a09be4f1dd0dd548dac",
+    "review-readability.md": "469e5c71ef61672127ec943be1431131e5c9e1727698e98c5aeb3d45a1477570",
+    "review-refuter.md": "a9454d95bdfd69c638d1eb32cb20ba0677520082e4ee931064ed680a9e121d6e",
+    "review-reliability.md": "31c2c2d4a7ba337bc90d7fd638be187cd25f7da260459629ae998af2c66ac230",
+    "review-resilience.md": "658957f569c7de7b15d6347c2fa76263a8fdfafda7d7ab895d15d068072b2851",
+    "review-risk.md": "025ee6366efd602dd9849030eb68e4a2e92f46b4bcfbacb80ddcce7c3d14ee8d"
+  }
+}

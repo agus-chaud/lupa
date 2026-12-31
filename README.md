@@ -208,6 +208,31 @@ npm run hook-grok
 
 `npm run bundle` empaqueta el CLI dentro de `plugins/lupa-claude/dist`, `plugins/lupa-codex/dist` y `plugins/lupa-cursor/dist`.
 
+## Gentle-AI
+
+El repo trae la config de [Gentle-AI](https://github.com/Gentleman-Programming/gentle-ai) en el workspace, para que Cursor, Claude Code y Codex sigan Organic Driven Development con test-first por defecto.
+
+Archivos:
+- `.cursor/rules/gentle-ai.mdc`, `.cursor/agents/` y `.cursor/skills/`
+- `.claude/CLAUDE.md`, `.claude/settings.json`, `.claude/agents/`, `.claude/skills/` y `.claude/output-styles/`
+- `.codex/AGENTS.md` y `.codex/skills/`
+
+No incluye estado de tu máquina (`~/.gentle-ai`, memoria de Engram ni claves).
+
+Para instalar el CLI y refrescar esos archivos:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Gentleman-Programming/gentle-ai/main/scripts/install.sh | bash
+gentle-ai install \
+  --agent cursor,claude-code,codex \
+  --component skills,persona \
+  --skill go-testing,skill-creator,skill-improver,skill-registry,chained-pr,cognitive-doc-design,work-unit-commits \
+  --preset custom \
+  --scope workspace
+```
+
+`--scope workspace` escribe en este repo. Sin ese flag, Gentle-AI configura tu home.
+
 ## Licencias
 
 El código de Lupa está bajo la licencia MIT. Ver [LICENSE](./LICENSE).

@@ -9,6 +9,7 @@ out
 coverage
 /dist
 AGENTS.md
+!.codex/AGENTS.md
 tsconfig.tsbuildinfo
 .tours/lupa.tour
 
