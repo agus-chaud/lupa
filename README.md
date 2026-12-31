@@ -95,7 +95,7 @@ En la terminal de Grok Build, generá el hook con la ruta absoluta del script:
 npm run hook-grok
 ```
 
-Eso escribe `.grok/hooks/lupa.json` con la ruta absoluta de `plugins/lupa-cursor/scripts/lupa.sh`. El archivo de ejemplo en `plugins/lupa-cursor/grok/lupa.json` trae un marcador y no sirve copiado tal cual: Grok resuelve las rutas relativas respecto del JSON, no respecto de la raíz del repo. Después confiá la carpeta con `/hooks-trust`. La terminal también lee `.cursor/hooks.json`. El `Stop` de la terminal sigue el turno con `decision: "block"`.
+Eso escribe `.grok/hooks/lupa.json` con la ruta absoluta de `plugins/lupa-cursor/scripts/lupa.sh`. El archivo de ejemplo en `plugins/lupa-cursor/grok/lupa.json` trae un marcador y no sirve copiado tal cual: Grok resuelve las rutas relativas respecto del JSON, no respecto de la raíz del repo. Después confiá la carpeta con `/hooks-trust`. La terminal también lee `.cursor/hooks.json`. El soporte de la terminal es experimental: según su [doc de hooks](https://docs.grok.com/build/features/hooks), solo `PreToolUse` y `UserPromptSubmit` pueden frenar algo, así que el `Stop` no puede seguir el turno. Ahí Lupa renderiza en el momento el triaje heurístico, sin la explicación del agente. Para la explicación, usá el comando `revisar`.
 
 Si preferís no instalar el plugin, podés apuntar un hook de usuario. En `~/.codex/hooks.json`:
 
@@ -148,9 +148,11 @@ El perfil vive en `~/.lupa/perfil.json`. El botón **Esto ya lo sé** y las resp
 
 Cada hunk crítico se puede marcar como revisado. Lupa guarda eso por huella del hunk en `.lupa/revisiones.json` y muestra algo como `Revisaste 4 de 6 líneas críticas`. El informe del plugin se abre en `http://127.0.0.1` para que esos botones escriban en disco.
 
-El chequeo de pre-commit se instala solo en el primer hook o en el primer `revisar`. Lupa deja una sola línea marcada con `# lupa-precommit` y, la primera vez, avisa por stderr qué instaló. Por defecto avisa y no bloquea: si el chequeo falla, el commit sigue. `lupa config precommit bloquear` hace fallar el commit cuando quedan líneas críticas. `lupa config precommit apagado` lo saca. `avisar` lo vuelve a dejar en aviso.
+El chequeo de pre-commit se instala solo en el primer hook o en el primer `revisar`. Lupa deja una sola línea marcada con `# lupa-precommit` y, la primera vez, avisa por stderr qué instaló. Por defecto avisa y no bloquea: si el chequeo falla, el commit sigue. Si desinstalás o movés el plugin, la línea no encuentra el script y el commit sigue igual. `lupa config precommit apagado` saca solo la línea de Lupa. `lupa config precommit bloquear` hace fallar el commit cuando quedan líneas críticas. `lupa config precommit apagado` lo saca. `avisar` lo vuelve a dejar en aviso.
 
-El informe del plugin se abre en `http://127.0.0.1` con un token local. El diff que mira Lupa no incluye `.lupa/` ni `.tours/`.
+El informe del plugin se abre en `http://127.0.0.1` con un token local. El diff que mira Lupa no incluye `.lupa/` ni `.tours/`. Lupa agrega `.lupa/` y `.tours/lupa.tour` a `.git/info/exclude` en el primer uso, así un `git add -A` no sube tus prompts ni los informes. No toca tu `.gitignore`.
+
+En los hooks, Lupa mira solo lo que cambió en el turno: el working tree, o los commits que hizo el agente desde que mandaste el prompt. Nunca pide un informe de commits viejos. `lupa revisar` a mano sí cae a los commits desde `main` o al último commit si el árbol está limpio.
 
 El informe marca **Fuera de lo pedido** cuando el cambio toca archivos, refactors o extras que el pedido original no menciona. En el plugin, Lupa lee ese pedido del hook de prompt o del transcript. En la demo, lo pegás en el campo opcional.
 

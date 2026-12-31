@@ -31,7 +31,29 @@ export function argvLupa(args: string[]): string[] {
   return [entry, ...args];
 }
 
-export function lineaHookPrecommit(): string {
-  const argv = [process.execPath, ...argvLupa(["precommit"])].map((part) => JSON.stringify(part)).join(" ");
-  return `# lupa-precommit\n${argv}\n`;
+function comillasShell(part: string): string {
+  return `'${part.replace(/'/g, `'\\''`)}'`;
+}
+
+// La línea chequea que node y el script de Lupa sigan existiendo: si se desinstala o se mueve el plugin, el commit sigue.
+// Fuera de bloquear, un error de Lupa tampoco frena el commit.
+export function lineaHookPrecommit(modo: "avisar" | "bloquear" | "apagado" = "avisar"): string {
+  const argv = [process.execPath, ...argvLupa(["precommit"])];
+  const archivos = argv.slice(0, -1).map((part) => `[ -f ${comillasShell(part)} ]`).join(" && ");
+  const comando = argv.map(comillasShell).join(" ");
+  const seguir = modo === "bloquear" ? "" : " || true";
+  return `# lupa-precommit\nif ${archivos}; then ${comando}${seguir}; fi\n`;
+}
+
+// Saca solo lo que instaló Lupa: el marcador, la línea que le sigue y líneas viejas que llamaban a lupa.ts o lupa.mjs.
+export function sinLineasLupa(hook: string): string {
+  return hook
+    .split("\n")
+    .filter((line, index, lines) => {
+      if (line.includes("# lupa-precommit")) return false;
+      if ((lines[index - 1] || "").includes("# lupa-precommit")) return false;
+      if (/\bprecommit\b/.test(line) && /lupa\.(ts|mjs)/.test(line)) return false;
+      return true;
+    })
+    .join("\n");
 }

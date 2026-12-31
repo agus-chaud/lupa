@@ -12,7 +12,7 @@
     "dev": "next dev --port 3000",
     "build": "next build",
     "start": "next start --port 3000",
-    "test": "tsx --test tests/*.test.ts",
+    "test": "node scripts/test.mjs",
     "bundle": "node scripts/bundle-plugins.mjs",
     "self-diff": "node scripts/make-self-diff.mjs",
     "hook-grok": "node scripts/instalar-hook-grok.mjs",
