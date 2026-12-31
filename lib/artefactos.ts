@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+
 const PREFIJOS = [".lupa/", ".tours/"];
 
 export function esArtefactoLupa(file: string): boolean {
@@ -15,4 +19,34 @@ export function sinArtefactosLupa(diff: string): string {
     return !esArtefactoLupa(header[1]) && !esArtefactoLupa(header[2]);
   });
   return kept.join("").trim() ? kept.join("") : "";
+}
+
+// Lo que Lupa escribe en el proyecto (prompts, diffs, informes, el recorrido) no se tiene que commitear.
+// Va a .git/info/exclude, que no está versionado, para no tocar el .gitignore del usuario.
+export const EXCLUIDOS_GIT = [".lupa/", ".tours/lupa.tour"];
+
+export function excluirArtefactosLupa(cwd: string): void {
+  let path = "";
+  try {
+    path = execFileSync("git", ["rev-parse", "--git-path", "info/exclude"], {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return;
+  }
+  if (!path) return;
+  const exclude = resolve(cwd, path);
+  try {
+    const current = existsSync(exclude) ? readFileSync(exclude, "utf8") : "";
+    const lines = new Set(current.split("\n").map((line) => line.trim()));
+    const faltan = EXCLUIDOS_GIT.filter((entry) => !lines.has(entry) && !lines.has(`/${entry}`));
+    if (!faltan.length) return;
+    mkdirSync(dirname(exclude), { recursive: true });
+    const sep = current && !current.endsWith("\n") ? "\n" : "";
+    appendFileSync(exclude, `${sep}# lupa\n${faltan.join("\n")}\n`, "utf8");
+  } catch {
+    // sin permiso para escribir en .git: Lupa sigue igual
+  }
 }

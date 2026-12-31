@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { analyzeChange, mergeLlm } from "../lib/analyze";
 import { coberturaDe, marcarRevisado } from "../lib/cobertura";
@@ -13,10 +13,11 @@ import { heuristicReport } from "../lib/fallback";
 import { abrirInformeLocal, servirInforme } from "../lib/informe-local";
 import { readSavedLevel } from "../lib/level-store";
 import { esGitCommit } from "../lib/git-commit";
-import { collectLocalDiff, collectStagedDiff } from "../lib/localdiff";
-import { lineaHookPrecommit } from "../lib/runner";
+import { excluirArtefactosLupa } from "../lib/artefactos";
+import { collectLocalDiff, collectStagedDiff, collectTurnDiff, headActual } from "../lib/localdiff";
+import { lineaHookPrecommit, sinLineasLupa } from "../lib/runner";
 import { writeReport } from "../lib/open-report";
-import { escribirPedido, leerInformeAgente, razonParaSeguir } from "../lib/pedido";
+import { escribirPedido, informeAgentePath, leerInformeAgente, razonParaSeguir } from "../lib/pedido";
 import { marcarConocidos } from "../lib/perfil";
 import { guardarNivelEnPerfil, guardarPerfil, leerPerfil } from "../lib/perfil-store";
 import { extractSymbols } from "../lib/symbols";
@@ -110,8 +111,10 @@ async function runReview(opts: {
   return { path, skipped: false, report };
 }
 
-async function preparar(cwd: string, diffFile?: string): Promise<string> {
-  const local = diffFile
+async function preparar(cwd: string, diffFile?: string, dado?: { diff: string; label: string }): Promise<string> {
+  const local = dado
+    ? dado
+    : diffFile
     ? (() => {
         const path = resolve(cwd, diffFile);
         if (!existsSync(path)) throw new Error(`No encontré el diff ${diffFile}.`);
@@ -121,6 +124,8 @@ async function preparar(cwd: string, diffFile?: string): Promise<string> {
   if (!local.diff.trim()) throw new Error("No hay diff para revisar.");
   const perfil = leerPerfil();
   const pedidoOriginal = juntarPedidos(leerPedidosGuardados(cwd));
+  // El JSON del cambio anterior no puede explicar este: se borra antes de pedir uno nuevo.
+  rmSync(informeAgentePath(cwd), { force: true });
   const path = await escribirPedido({
     cwd,
     diff: local.diff,
@@ -186,6 +191,24 @@ function esStopCursor(payload: Record<string, unknown>): boolean {
   return payload.hook_event_name === "stop";
 }
 
+// La terminal de Grok Build manda solo campos camelCase y su Stop no puede seguir el turno:
+// la doc dice que la salida de los eventos que no son PreToolUse ni UserPromptSubmit se ignora.
+function stopNoSigue(payload: Record<string, unknown>): boolean {
+  return typeof payload.hookEventName === "string" && payload.hook_event_name === undefined;
+}
+
+function headTurnoPath(cwd: string): string {
+  return resolve(cwd, ".lupa", "head-turno");
+}
+
+function leerTexto(path: string): string {
+  try {
+    return readFileSync(path, "utf8").trim();
+  } catch {
+    return "";
+  }
+}
+
 function herramientaShell(tool: string): boolean {
   const name = tool.toLowerCase();
   return name === "bash" || name === "shell" || name === "run_terminal_command";
@@ -229,9 +252,15 @@ async function runHook(): Promise<void> {
       process.cwd(),
   );
   asegurarPrecommit(cwd);
+  excluirArtefactosLupa(cwd);
 
   if (event === "beforesubmitprompt" || event === "userpromptsubmit") {
     guardarPedido(cwd, String(payload.prompt || ""));
+    const head = headActual(cwd);
+    if (head) {
+      mkdirSync(resolve(cwd, ".lupa"), { recursive: true });
+      writeFileSync(headTurnoPath(cwd), head + "\n", "utf8");
+    }
     replyHook(event === "beforesubmitprompt" ? { continue: true } : {});
     return;
   }
@@ -281,7 +310,7 @@ async function runHook(): Promise<void> {
       replyHook({});
       return;
     }
-    const local = collectLocalDiff(cwd);
+    const local = collectTurnDiff(cwd, leerTexto(headTurnoPath(cwd)));
     const continued = payload.stop_hook_active === true || payload.stopHookActive === true || Number(payload.loop_count || 0) > 0;
     if (!local.diff.trim()) {
       replyHook(esStopCursor(payload) || event === "stop" ? {} : { continue: true, systemMessage: "Lupa: no hubo diff nuevo." });
@@ -290,30 +319,31 @@ async function runHook(): Promise<void> {
     const hash = createHash("sha256").update(local.diff).digest("hex");
     const stampPath = resolve(cwd, ".lupa", "ultimo-hash");
     const pendingPath = resolve(cwd, ".lupa", "pedido-hash");
+    const yaPedido = leerTexto(pendingPath) === hash;
+    const sinSeguir = stopNoSigue(payload);
 
-    if (continued) {
+    if (!continued && leerTexto(stampPath) === hash && event === "stop") {
+      replyHook({});
+      return;
+    }
+
+    // Se renderiza si el cliente avisa que es la vuelta del pedido, si este mismo diff ya se pidió una vez
+    // (no depende de un campo del cliente) o si el cliente no puede seguir el turno.
+    if (continued || yaPedido || sinSeguir) {
+      if (!continued && !yaPedido) await preparar(cwd, undefined, local);
       const prepared = existsSync(resolve(cwd, ".lupa", "diff-actual.diff"))
         ? readFileSync(resolve(cwd, ".lupa", "diff-actual.diff"), "utf8")
         : local.diff;
-      const report = await renderizar(cwd, process.env.LUPA_NO_OPEN !== "1", "agente");
+      const report = await renderizar(cwd, process.env.LUPA_NO_OPEN !== "1", sinSeguir && !yaPedido && !continued ? "heuristica" : "agente");
       mkdirSync(resolve(cwd, ".lupa"), { recursive: true });
       writeFileSync(stampPath, createHash("sha256").update(prepared).digest("hex") + "\n", "utf8");
+      rmSync(pendingPath, { force: true });
       const aviso = `Lupa abrió el informe. ${coberturaDe(report, leerRevisiones(cwd)).texto}`;
       replyHook(esStopCursor(payload) ? {} : event === "stop" ? {} : { continue: true, systemMessage: aviso });
       return;
     }
 
-    try {
-      const previous = readFileSync(stampPath, "utf8").trim();
-      if (previous === hash && event === "stop") {
-        replyHook({});
-        return;
-      }
-    } catch {
-      // primer informe
-    }
-
-    await preparar(cwd);
+    await preparar(cwd, undefined, local);
     mkdirSync(resolve(cwd, ".lupa"), { recursive: true });
     writeFileSync(pendingPath, hash + "\n", "utf8");
     const reason = razonParaSeguir(cwd, local.diff);
@@ -344,11 +374,8 @@ function quitarPrecommit(cwd: string): void {
   const hook = resolve(cwd, ".git", "hooks", "pre-commit");
   if (!existsSync(hook)) return;
   const current = readFileSync(hook, "utf8");
-  if (!current.includes("lupa-precommit") && !current.includes(" precommit")) return;
-  const kept = current
-    .split("\n")
-    .filter((line) => !line.includes("lupa-precommit") && !line.includes(" precommit") && !line.includes("lupa.ts") && !line.includes("lupa.mjs"))
-    .join("\n");
+  const kept = sinLineasLupa(current);
+  if (kept === current) return;
   writeFileSync(hook, kept, "utf8");
 }
 
@@ -379,39 +406,21 @@ function chequearPrecommit(cwd: string): { pendiente: boolean; mensaje: string; 
 
 function instalarPrecommit(cwd: string): boolean {
   const hook = resolve(cwd, ".git", "hooks", "pre-commit");
-  const block = lineaHookPrecommit();
+  const block = lineaHookPrecommit(leerModoPrecommit());
   mkdirSync(resolve(cwd, ".git", "hooks"), { recursive: true });
-  if (existsSync(hook)) {
-    const current = readFileSync(hook, "utf8");
-    if (current.includes("# lupa-precommit")) {
-      const cleaned = current
-        .split("\n")
-        .filter((line, index, lines) => {
-          if (line.includes("# lupa-precommit")) return false;
-          const prev = lines[index - 1] || "";
-          if (prev.includes("# lupa-precommit")) return false;
-          if (line.includes(" precommit") && (line.includes("lupa.ts") || line.includes("lupa.mjs") || line.includes("tsx"))) return false;
-          return true;
-        })
-        .join("\n")
-        .trimEnd();
-      const next = `${cleaned}\n${block}`;
-      if (current.trimEnd() + "\n" === next || current === next) return false;
-      writeFileSync(hook, next.endsWith("\n") ? next : next + "\n", "utf8");
-      chmodSync(hook, 0o755);
-      return false;
-    }
-    const cleaned = current
-      .split("\n")
-      .filter((line) => !(line.includes(" precommit") && (line.includes("lupa.ts") || line.includes("lupa.mjs"))))
-      .join("\n")
-      .trimEnd();
-    writeFileSync(hook, `${cleaned}\n${block}`, "utf8");
-  } else {
+  if (!existsSync(hook)) {
     writeFileSync(hook, "#!/bin/sh\n" + block, "utf8");
+    chmodSync(hook, 0o755);
+    return true;
   }
-  chmodSync(hook, 0o755);
-  return true;
+  const current = readFileSync(hook, "utf8");
+  const yaEstaba = current.includes("# lupa-precommit");
+  const next = `${sinLineasLupa(current).trimEnd()}\n${block}`;
+  if (current !== next) {
+    writeFileSync(hook, next, "utf8");
+    chmodSync(hook, 0o755);
+  }
+  return !yaEstaba;
 }
 
 async function main() {
@@ -443,6 +452,10 @@ async function main() {
   if (command === "hook") {
     await runHook();
     return;
+  }
+
+  if (["revisar", "preparar", "renderizar", "marcar", "servir"].includes(command)) {
+    excluirArtefactosLupa(process.cwd());
   }
 
   if (command === "servir") {

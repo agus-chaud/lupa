@@ -44,15 +44,38 @@ export function collectStagedDiff(cwd: string): string {
   return sinArtefactosLupa(git(cwd, ["diff", "--cached", "--", ...EXCLUIR]));
 }
 
+export function headActual(cwd: string): string {
+  return git(cwd, ["rev-parse", "--verify", "-q", "HEAD"]).trim();
+}
+
+function workingDiff(cwd: string): string {
+  const dirty = sinArtefactosLupa(git(cwd, ["diff", "HEAD", "--", ...EXCLUIR]));
+  const extra = untrackedDiff(cwd);
+  return sinArtefactosLupa([dirty, extra].filter((part) => part.trim()).join("\n"));
+}
+
+// Para los hooks: solo lo que cambió en este turno. Si el árbol está limpio, mira los commits
+// hechos desde el HEAD que se guardó al empezar el turno, y nunca cae a commits viejos.
+export function collectTurnDiff(cwd: string, headInicio?: string): { diff: string; label: string } {
+  const inside = git(cwd, ["rev-parse", "--is-inside-work-tree"]).trim();
+  if (inside !== "true") return { diff: "", label: "sin repo git" };
+  const working = workingDiff(cwd);
+  if (working.trim()) return { diff: working, label: "cambios locales sin commitear" };
+  const base = (headInicio || "").trim();
+  const head = headActual(cwd);
+  if (!base || !head || base === head) return { diff: "", label: "sin cambios" };
+  const ranged = sinArtefactosLupa(git(cwd, ["diff", `${base}..${head}`, "--", ...EXCLUIR]));
+  if (ranged.trim()) return { diff: ranged, label: "commits de este turno" };
+  return { diff: "", label: "sin cambios" };
+}
+
 export function collectLocalDiff(cwd: string): { diff: string; label: string } {
   const inside = git(cwd, ["rev-parse", "--is-inside-work-tree"]).trim();
   if (inside !== "true") {
     return { diff: "", label: "sin repo git" };
   }
 
-  const dirty = sinArtefactosLupa(git(cwd, ["diff", "HEAD", "--", ...EXCLUIR]));
-  const extra = untrackedDiff(cwd);
-  const working = sinArtefactosLupa([dirty, extra].filter((part) => part.trim()).join("\n"));
+  const working = workingDiff(cwd);
   if (working.trim()) {
     return { diff: working, label: "cambios locales sin commitear" };
   }
