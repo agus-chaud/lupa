@@ -1,3 +1,4 @@
+import { riesgosPipeline } from "./pipelines";
 import type { ParsedHunk, RiskKind } from "./types";
 
 export interface HunkScore {
@@ -124,6 +125,11 @@ export function scoreHunk(hunk: ParsedHunk): HunkScore {
         kinds.push(rule.kind);
         reasons.push(rule.reason);
       }
+    }
+    for (const riesgo of riesgosPipeline(hunk)) {
+      score += riesgo.weight;
+      kinds.push(riesgo.kind);
+      reasons.push(riesgo.reason);
     }
   }
 

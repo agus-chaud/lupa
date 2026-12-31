@@ -11,7 +11,7 @@ El núcleo de análisis vive en `lib/` y lo usan el CLI `lupa`, los plugins de C
 ## Qué mira
 
 - Seguridad y auth
-- Datos y persistencia
+- Datos y persistencia, incluidos pipelines: overwrite de Spark/Delta, DROP/TRUNCATE, cambios de dbt y de DAGs de Airflow
 - Plata y pagos
 - Efectos externos: red, archivos, borrados
 - Concurrencia

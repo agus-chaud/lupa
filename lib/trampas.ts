@@ -1,3 +1,4 @@
+import { riesgosPipeline } from "./pipelines";
 import type { ParsedDiff, ParsedHunk, Report, RiskKind } from "./types";
 
 /**
@@ -97,6 +98,9 @@ export function detectarTrampas(parsed: ParsedDiff): Trampa[] {
       reasons.push("toca config, CI o variables de entorno");
     } else if (/\bprocess\.env\.[A-Z0-9_]+\b/.test(added) && !esTest(hunk.file) && /(config|env|settings)/i.test(hunk.file)) {
       reasons.push("toca variables de entorno");
+    }
+    for (const riesgo of riesgosPipeline(hunk)) {
+      reasons.push(riesgo.reason);
     }
 
     if (!reasons.length) continue;
