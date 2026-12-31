@@ -52,11 +52,14 @@ function pagoReport(level: Level): Report {
     level,
     mode: "muestra",
     changeId: "",
+    pedido: "",
+    fuera: [],
+    recorrido: [],
     summary: junior
-      ? "Un agente armó el cobro con tarjeta. Hay tres cosas que tenés que leer sí o sí: el atajo de debug en `requireUser`, el cobro en `checkout` y el INSERT armado con texto. El README, el CSS y el test se pueden ojear."
+      ? "Un agente armó el cobro con tarjeta. Tenés que leer el atajo de debug en `requireUser`, el cobro en `checkout`, el INSERT armado con texto, el `eslint-disable`, el test salteado y la dependencia nueva de Stripe. El README y el CSS se pueden ojear."
       : senior
-        ? "El PR mete Stripe, persiste la orden y dispara un webhook. Lectura: bypass `x-debug` en auth, `amount` tomado del cliente, SQL concatenado, `fetch` al webhook sin idempotencia. CSS/README/test: skim."
-        : "El cambio agrega checkout con Stripe. Leé auth, el cobro y el INSERT. El resto es presentación, docs y un test vacío.",
+        ? "El PR mete Stripe, persiste la orden y dispara un webhook. Lectura: bypass `x-debug` en auth, `amount` del cliente, SQL concatenado, webhook sin idempotencia, `eslint-disable`, `test.skip` y `package.json`. CSS/README: skim."
+        : "El cambio agrega checkout con Stripe. Leé auth, el cobro, el INSERT, el silencio de lint, el test salteado y la dependencia nueva. README y CSS se ojean.",
     readBudget: { mustReadLines: 48, totalChangedLines: 62, percent: 77 },
     mustRead: [
       {
@@ -171,10 +174,11 @@ function pagoReport(level: Level): Report {
     ],
     files: [
       { path: "README.md", additions: 1, deletions: 0 },
+      { path: "package.json", additions: 6, deletions: 0 },
       { path: "src/styles.css", additions: 4, deletions: 0 },
       { path: "src/auth.ts", additions: 4, deletions: 2 },
-      { path: "src/checkout.ts", additions: 38, deletions: 0 },
-      { path: "src/checkout.test.ts", additions: 8, deletions: 0 },
+      { path: "src/checkout.ts", additions: 36, deletions: 0 },
+      { path: "src/checkout.test.ts", additions: 5, deletions: 0 },
     ],
     symbols: ["requireUser", "checkout"],
     notes: [
@@ -197,6 +201,9 @@ function lupaReport(level: Level): Report {
     level,
     mode: "muestra",
     changeId: "",
+    pedido: "",
+    fuera: [],
+    recorrido: [],
     summary: junior
       ? "Lupa es esta app. Recibe un diff o una URL de GitHub, marca qué hunks leer, explica el cambio según tu nivel, dibuja un diagrama y te ofrece un quiz opcional. Lo que tenés que leer de verdad es cómo baja el diff de GitHub, cómo llama al modelo y cómo arma el informe. La UI y los estilos se pueden ojear."
       : senior

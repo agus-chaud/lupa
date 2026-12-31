@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "hooks": {
+    "beforeSubmitPrompt": [
+      {
+        "command": "\"${CURSOR_PLUGIN_ROOT}/scripts/lupa.sh\" hook",
+        "timeout": 15
+      }
+    ],
+    "stop": [
+      {
+        "command": "\"${CURSOR_PLUGIN_ROOT}/scripts/lupa.sh\" hook",
+        "timeout": 90,
+        "loop_limit": 3
+      }
+    ],
+    "beforeShellExecution": [
+      {
+        "command": "\"${CURSOR_PLUGIN_ROOT}/scripts/lupa.sh\" hook",
+        "timeout": 30,
+        "matcher": "git commit"
+      }
+    ]
+  }
+}

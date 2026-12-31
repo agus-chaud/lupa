@@ -1,3 +1,4 @@
+import { anclaHunk } from "./ancla";
 import type { Report } from "./types";
 import { RISK_LABELS } from "./types";
 
@@ -15,14 +16,20 @@ function escapeJson(value: unknown): string {
 
 export function renderReportHtml(
   report: Report,
-  extra?: { cobertura?: string; revisados?: string[]; interactivo?: boolean },
+  extra?: {
+    cobertura?: string;
+    revisados?: string[];
+    interactivo?: boolean;
+    recorridoAbierto?: boolean;
+    avisoRecorrido?: string;
+  },
 ): string {
   const revisados = new Set(extra?.revisados || []);
   const must = report.mustRead
     .map((item) => {
       const kinds = item.kinds.map((kind) => RISK_LABELS[kind]).join(" · ");
       const checked = revisados.has(item.hunkId);
-      return `<article class="card risk" data-hunk="${escapeHtml(item.hunkId)}">
+      return `<article class="card risk" id="${escapeHtml(anclaHunk(item.hunkId))}" data-hunk="${escapeHtml(item.hunkId)}">
         <p class="kicker">${escapeHtml(kinds)}</p>
         <h3>${escapeHtml(item.file)} <span>L${item.startLine}–${item.endLine}</span></h3>
         <p>${escapeHtml(item.why)}</p>
@@ -39,7 +46,7 @@ export function renderReportHtml(
   const skim = report.skim
     .map(
       (item) =>
-        `<li><code>${escapeHtml(item.file)}</code> — ${escapeHtml(item.why)}</li>`,
+        `<li id="${escapeHtml(anclaHunk(item.hunkId))}"><code>${escapeHtml(item.file)}</code> — ${escapeHtml(item.why)}</li>`,
     )
     .join("\n");
 
@@ -60,6 +67,22 @@ export function renderReportHtml(
     .join("\n");
 
   const cobertura = extra?.cobertura || "";
+  const fuera = (report.fuera || [])
+    .map(
+      (item) =>
+        `<li><a href="#${escapeHtml(anclaHunk(item.hunkId))}"><code>${escapeHtml(item.file)}</code></a> — ${escapeHtml(item.why)} <span class="meta">${escapeHtml(item.hunkId)}</span></li>`,
+    )
+    .join("\n");
+  const pasos = (report.recorrido || [])
+    .map(
+      (step, index) =>
+        `<li><strong>${index + 1}. ${escapeHtml(step.title)}</strong><p>${escapeHtml(step.description)}</p><p class="meta">${escapeHtml(step.file)}:${step.line}</p></li>`,
+    )
+    .join("\n");
+  const tamano = report.tamano?.texto || "";
+  const tourBlock = extra?.recorridoAbierto
+    ? `<ol>${pasos || "<li>No hay pasos para este cambio.</li>"}</ol>`
+    : `<p class="meta">El recorrido no se abrió solo. Pedilo cuando quieras.</p><details><summary>Ver recorrido</summary><ol>${pasos || "<li>No hay pasos.</li>"}</ol></details>`;
 
   return `<!doctype html>
 <html lang="es-AR">
@@ -91,7 +114,17 @@ export function renderReportHtml(
     <h1>${escapeHtml(report.title)}</h1>
     <p class="meta">${escapeHtml(report.source.label)} · leer ${report.readBudget.mustReadLines} de ${report.readBudget.totalChangedLines} líneas (${report.readBudget.percent}%)</p>
     <p class="cobertura" id="cobertura">${escapeHtml(cobertura)}</p>
+    <p class="meta">${escapeHtml(tamano)}</p>
+    ${extra?.avisoRecorrido ? `<p class="meta">${escapeHtml(extra.avisoRecorrido)}</p>` : ""}
     <p>${escapeHtml(report.summary)}</p>
+
+    <h2>Fuera de lo pedido</h2>
+    ${report.pedido ? `<p class="meta">Pedido: ${escapeHtml(report.pedido)}</p>` : `<p class="meta">No vi el pedido original, así que no marqué nada como fuera de alcance.</p>`}
+    <ul>${fuera || "<li>Nada quedó fuera de lo pedido.</li>"}</ul>
+
+    <h2>Recorrido</h2>
+    <p class="meta">También queda en <code>.tours/lupa.tour</code> para la extensión CodeTour.</p>
+    ${tourBlock}
 
     <h2>Leé esto</h2>
     ${must || "<p>No hubo hunks de riesgo. Igual ojeá el diff.</p>"}

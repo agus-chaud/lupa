@@ -10,4 +10,5 @@ coverage
 /dist
 AGENTS.md
 tsconfig.tsbuildinfo
+.tours/lupa.tour
 

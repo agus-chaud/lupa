@@ -198,6 +198,8 @@ export async function analyzeChange(args: {
   level?: unknown;
   sourceOverride?: SourceInfo;
   usarModelo?: boolean;
+  pedido?: string;
+  umbral?: { archivos: number; lineas: number; criticos: number };
 }): Promise<Report> {
   const level = clampLevel(args.level);
   const resolved = args.sourceOverride && args.diff
@@ -216,7 +218,10 @@ export async function analyzeChange(args: {
     symbols,
   });
 
-  const enriched = enriquecerInforme(base, resolved.parsed.raw, resolved.parsed);
+  const enriched = enriquecerInforme(base, resolved.parsed.raw, resolved.parsed, {
+    pedido: args.pedido || "",
+    umbral: args.umbral,
+  });
   if (args.usarModelo === false || !detectLlm()) return enriched;
 
   try {
@@ -230,7 +235,10 @@ export async function analyzeChange(args: {
         symbols,
       }),
     );
-    return enriquecerInforme(mergeLlm(enriched, raw, resolved.parsed), resolved.parsed.raw, resolved.parsed);
+    return enriquecerInforme(mergeLlm(enriched, raw, resolved.parsed), resolved.parsed.raw, resolved.parsed, {
+      pedido: args.pedido || "",
+      umbral: args.umbral,
+    });
   } catch (error) {
     const message = error instanceof Error ? error.message : "falló el modelo";
     return {

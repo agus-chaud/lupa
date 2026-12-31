@@ -3,12 +3,18 @@
 import { useEffect, useMemo, useState } from "react";
 import { coberturaDe, marcarRevisado, normalizarRevisiones, revisionesVacias, type RevisionStore } from "@/lib/cobertura";
 import { adaptarInforme, marcarConocidos, normalizarPerfil, perfilVacio, registrarQuiz, resumenPerfil, type Perfil } from "@/lib/perfil";
+import { anclaHunk } from "@/lib/ancla";
 import type { Level, Report } from "@/lib/types";
 import { RISK_LABELS } from "@/lib/types";
 
 const LEVEL_KEY = "lupa.nivel";
 const PERFIL_KEY = "lupa.perfil";
 const REV_KEY = "lupa.revisiones";
+const RECORRIDO_KEY = "lupa.recorrido";
+const UMBRAL_KEY = "lupa.umbral";
+const AVISO_KEY = "lupa.aviso-recorrido";
+
+type ModoRecorrido = "grandes" | "siempre" | "a-pedido";
 
 export function Demo() {
   const [level, setLevel] = useState<Level>("semi");
@@ -21,6 +27,11 @@ export function Demo() {
   const [status, setStatus] = useState("Cargando…");
   const [answers, setAnswers] = useState<Record<number, number>>({});
   const [showQuiz, setShowQuiz] = useState(false);
+  const [pedido, setPedido] = useState("");
+  const [recorrido, setRecorrido] = useState<ModoRecorrido>("grandes");
+  const [umbral, setUmbral] = useState({ archivos: 4, lineas: 150, criticos: 3 });
+  const [aviso, setAviso] = useState("");
+  const [verRecorrido, setVerRecorrido] = useState(false);
 
   useEffect(() => {
     const saved = window.localStorage.getItem(LEVEL_KEY);
@@ -35,6 +46,20 @@ export function Demo() {
       setRevisiones(normalizarRevisiones(JSON.parse(window.localStorage.getItem(REV_KEY) || "null")));
     } catch {
       setRevisiones(revisionesVacias());
+    }
+    const modo = window.localStorage.getItem(RECORRIDO_KEY);
+    if (modo === "grandes" || modo === "siempre" || modo === "a-pedido") setRecorrido(modo);
+    try {
+      const savedUmbral = JSON.parse(window.localStorage.getItem(UMBRAL_KEY) || "null");
+      if (savedUmbral && typeof savedUmbral === "object") {
+        setUmbral({
+          archivos: Number(savedUmbral.archivos) || 4,
+          lineas: Number(savedUmbral.lineas) || 150,
+          criticos: Number(savedUmbral.criticos) || 3,
+        });
+      }
+    } catch {
+      // umbral por defecto
     }
     fetch("/api/status")
       .then((response) => response.json())
@@ -73,11 +98,23 @@ export function Demo() {
       const response = await fetch("/api/analyze", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ...body, level }),
+        body: JSON.stringify({
+          ...body,
+          level,
+          pedido: typeof body.pedido === "string" ? body.pedido : pedido,
+          umbral,
+        }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "No pude analizar eso.");
-      setReport(data.report as Report);
+      const next = data.report as Report;
+      setReport(next);
+      const auto = recorrido === "siempre" || (recorrido === "grandes" && Boolean(next.tamano?.grande));
+      setVerRecorrido(auto);
+      if (!window.localStorage.getItem(AVISO_KEY)) {
+        window.localStorage.setItem(AVISO_KEY, "1");
+        setAviso(`El recorrido está en modo ${recorrido}. En grandes se abre solo si el cambio es grande. Podés cambiarlo acá.`);
+      }
     } catch (err) {
       setReport(null);
       setError(err instanceof Error ? err.message : "Falló el análisis.");
@@ -123,6 +160,50 @@ export function Demo() {
           onChange={(event) => setInput(event.target.value)}
           placeholder="https://github.com/org/repo/pull/12  o un diff unificado"
         />
+        <textarea
+          value={pedido}
+          onChange={(event) => setPedido(event.target.value)}
+          placeholder="Opcional: qué le pediste al agente"
+        />
+        <p>Recorrido</p>
+        <div className="row">
+          {(["grandes", "siempre", "a-pedido"] as ModoRecorrido[]).map((item) => (
+            <button
+              key={item}
+              type="button"
+              className={recorrido === item ? "active" : ""}
+              onClick={() => {
+                setRecorrido(item);
+                window.localStorage.setItem(RECORRIDO_KEY, item);
+                if (report) {
+                  setVerRecorrido(item === "siempre" || (item === "grandes" && Boolean(report.tamano?.grande)));
+                }
+              }}
+            >
+              {item}
+            </button>
+          ))}
+        </div>
+        <p className="muted">
+          Umbrales de un cambio grande: {umbral.archivos} archivos, {umbral.lineas} líneas, {umbral.criticos} hunks críticos.
+        </p>
+        <div className="row">
+          {(["archivos", "lineas", "criticos"] as const).map((key) => (
+            <label key={key}>
+              {key}{" "}
+              <input
+                type="number"
+                min={1}
+                value={umbral[key]}
+                onChange={(event) => {
+                  const next = { ...umbral, [key]: Math.max(1, Number(event.target.value) || 1) };
+                  setUmbral(next);
+                  window.localStorage.setItem(UMBRAL_KEY, JSON.stringify(next));
+                }}
+              />
+            </label>
+          ))}
+        </div>
         <div className="row">
           <button
             className="primary"
@@ -132,7 +213,14 @@ export function Demo() {
           >
             {busy ? "Analizando…" : "Analizá"}
           </button>
-          <button type="button" disabled={busy} onClick={() => analyze({ sampleId: "pago" })}>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              if (!pedido.trim()) setPedido("Sumá el checkout con Stripe y el auth.");
+              analyze({ sampleId: "pago", pedido: pedido.trim() || "Sumá el checkout con Stripe y el auth." });
+            }}
+          >
             Muestra: PR de cobro
           </button>
           <button type="button" disabled={busy} onClick={() => analyze({ sampleId: "lupa" })}>
@@ -149,13 +237,51 @@ export function Demo() {
             {visible.source.label} · {visible.mode} · {budget}
           </p>
           <p className="cobertura">{cobertura.texto}</p>
+          {visible.tamano ? <p className="muted">{visible.tamano.texto}</p> : null}
+          {aviso ? <p className="muted">{aviso}</p> : null}
           <p>{visible.summary}</p>
+
+          <h2>Fuera de lo pedido</h2>
+          {visible.pedido ? <p className="muted">Pedido: {visible.pedido}</p> : <p className="muted">No hay pedido original, así que no marqué nada fuera de alcance.</p>}
+          <ul>
+            {(visible.fuera || []).length ? (
+              visible.fuera.map((item) => (
+                <li key={item.hunkId}>
+                  <a href={`#${anclaHunk(item.hunkId)}`}>
+                    <code>{item.file}</code>
+                  </a>{" "}
+                  — {item.why}
+                </li>
+              ))
+            ) : (
+              <li>Nada quedó fuera de lo pedido.</li>
+            )}
+          </ul>
+
+          <h2>Recorrido</h2>
+          {!verRecorrido ? (
+            <button type="button" onClick={() => setVerRecorrido(true)}>
+              Ver recorrido
+            </button>
+          ) : (
+            <ol>
+              {(visible.recorrido || []).map((step) => (
+                <li key={`${step.file}:${step.line}`}>
+                  <strong>{step.title}</strong>
+                  <p>{step.description}</p>
+                  <p className="muted">
+                    {step.file}:{step.line}
+                  </p>
+                </li>
+              ))}
+            </ol>
+          )}
 
           <h2>Leé esto</h2>
           {visible.mustRead.map((item) => {
             const reviewed = Boolean(revisiones.hunks[item.huella]);
             return (
-              <article className="card risk" key={item.hunkId}>
+              <article className="card risk" id={anclaHunk(item.hunkId)} key={item.hunkId}>
                 <p className="muted">{item.kinds.map((kind) => RISK_LABELS[kind]).join(" · ")}</p>
                 <strong>
                   {item.file} · L{item.startLine}–{item.endLine}
@@ -185,7 +311,7 @@ export function Demo() {
           <h2>Esto lo podés ojear</h2>
           <ul>
             {visible.skim.map((item) => (
-              <li key={item.hunkId}>
+              <li key={item.hunkId} id={anclaHunk(item.hunkId)}>
                 <code>{item.file}</code> — {item.why}
               </li>
             ))}

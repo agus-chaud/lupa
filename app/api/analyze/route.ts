@@ -9,6 +9,11 @@ export const maxDuration = 60;
 
 const MAX_BODY = 450_000;
 
+function enteroUmbral(value: unknown, fallback: number): number {
+  const n = Number(value);
+  return Number.isInteger(n) && n > 0 ? n : fallback;
+}
+
 export async function POST(request: Request) {
   const identity = await requireIdentity(request);
   if (identity instanceof Response) return identity;
@@ -39,12 +44,23 @@ export async function POST(request: Request) {
   }
 
   const level = isLevel(body.level) ? body.level : "semi";
+  const pedido = typeof body.pedido === "string" ? body.pedido.slice(0, 4000) : "";
+  const umbralRaw = body.umbral && typeof body.umbral === "object" ? (body.umbral as Record<string, unknown>) : null;
+  const umbral = umbralRaw
+    ? {
+        archivos: enteroUmbral(umbralRaw.archivos, 4),
+        lineas: enteroUmbral(umbralRaw.lineas, 150),
+        criticos: enteroUmbral(umbralRaw.criticos, 3),
+      }
+    : undefined;
 
   try {
     if (body.sampleId === "pago") {
       const report = sampleReport("pago", level);
+      const diff = sampleDiff("pago") || "";
+      const { enriquecerInforme } = await import("@/lib/enriquecer");
       return Response.json(
-        { report },
+        { report: report ? enriquecerInforme(report, diff, undefined, { pedido: pedido || "Sumá el checkout con Stripe y el auth.", umbral }) : report },
         { headers: { "cache-control": "private, no-store" } },
       );
     }
@@ -61,6 +77,8 @@ export async function POST(request: Request) {
       const report = await analyzeChange({
         diff,
         level,
+        pedido,
+        umbral,
         sourceOverride: {
           kind: "muestra",
           label: "Código de Lupa (diff inicial de este proyecto)",
@@ -74,7 +92,7 @@ export async function POST(request: Request) {
 
     const input = typeof body.input === "string" ? body.input : "";
     const diff = typeof body.diff === "string" ? body.diff : undefined;
-    const report = await analyzeChange({ input, diff, level });
+    const report = await analyzeChange({ input, diff, level, pedido, umbral });
     return Response.json(
       { report },
       { headers: { "cache-control": "private, no-store" } },

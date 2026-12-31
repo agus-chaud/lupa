@@ -8,3 +8,4 @@ Corré `"${PLUGIN_ROOT}/scripts/lupa.sh" cobertura` y mostrá el resultado. Si `
 - Instalar el chequeo: `lupa.sh precommit --instalar`
 - Que solo avise: `lupa.sh config precommit avisar`
 - Que bloquee el commit: `lupa.sh config precommit bloquear`
+- Que se apague: `lupa.sh config precommit apagado`

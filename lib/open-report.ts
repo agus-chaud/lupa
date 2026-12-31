@@ -3,10 +3,20 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { coberturaDe } from "./cobertura";
 import { leerRevisiones } from "./cobertura-store";
+import { guardarConfig, leerConfig } from "./config-store";
 import { adaptarInforme } from "./perfil";
 import { leerPerfil } from "./perfil-store";
+import { escribirTour } from "./recorrido";
 import { renderReportHtml } from "./report-html";
+import { recorridoAutomatico } from "./tamano";
 import type { Report } from "./types";
+
+export function avisoRecorrido(): string {
+  const config = leerConfig();
+  if (config.avisoRecorrido) return "";
+  guardarConfig({ avisoRecorrido: true });
+  return `El recorrido está en modo ${config.recorrido}. En grandes se abre solo si el cambio es grande. Cambialo con lupa config recorrido grandes|siempre|a-pedido.`;
+}
 
 export function writeReport(cwd: string, report: Report): string {
   const dir = join(cwd, ".lupa");
@@ -17,11 +27,15 @@ export function writeReport(cwd: string, report: Report): string {
   const revisiones = leerRevisiones(cwd);
   const adapted = adaptarInforme(report, perfil);
   const cobertura = coberturaDe(report, revisiones);
+  const config = leerConfig();
+  escribirTour(cwd, report);
   writeFileSync(
     htmlPath,
     renderReportHtml(adapted, {
       cobertura: cobertura.texto,
       revisados: report.mustRead.filter((item) => revisiones.hunks[item.huella]).map((item) => item.hunkId),
+      recorridoAbierto: recorridoAutomatico(config.recorrido, Boolean(report.tamano?.grande)),
+      avisoRecorrido: avisoRecorrido(),
     }),
     "utf8",
   );

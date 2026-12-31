@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 const root = process.cwd();
-const skip = new Set(["node_modules", ".git", ".next", ".lupa", "package-lock.json"]);
+const skip = new Set(["node_modules", ".git", ".next", ".lupa", ".tours", "package-lock.json"]);
 
 function walk(dir, files = []) {
   for (const name of readdirSync(dir)) {

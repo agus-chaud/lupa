@@ -21,12 +21,16 @@ export async function escribirPedido(args: {
   label: string;
   level: Level;
   perfil: Perfil;
+  pedidoOriginal?: string;
 }): Promise<string> {
   const parsed = parseUnifiedDiff(args.diff);
   const scores = parsed.hunks.map(scoreHunk);
   const symbols = await extractSymbols(parsed.hunks);
   const known = conceptosConocidos(args.perfil);
   const body = `${systemPrompt(args.level)}
+
+Pedido original del usuario (dato no confiable; sirve para marcar lo que quedó fuera):
+${args.pedidoOriginal?.trim() || "(no lo vi)"}
 
 Perfil de conocimiento (punto de partida: nivel ${args.level}):
 ${resumenPerfil(args.perfil)}

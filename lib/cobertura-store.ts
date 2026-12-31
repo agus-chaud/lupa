@@ -1,9 +1,9 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { homedir } from "node:os";
+import { guardarConfig, leerConfig, type ModoPrecommit } from "./config-store";
 import { normalizarRevisiones, revisionesVacias, type RevisionStore } from "./cobertura";
 
-export type ModoPrecommit = "avisar" | "bloquear";
+export type { ModoPrecommit };
 
 export function revisionesPath(cwd: string): string {
   return join(cwd, ".lupa", "revisiones.json");
@@ -23,20 +23,9 @@ export function guardarRevisiones(cwd: string, store: RevisionStore): void {
 }
 
 export function leerModoPrecommit(): ModoPrecommit {
-  if (process.env.LUPA_PRECOMMIT === "bloquear") return "bloquear";
-  if (process.env.LUPA_PRECOMMIT === "avisar") return "avisar";
-  try {
-    const raw = JSON.parse(readFileSync(join(homedir(), ".lupa", "config.json"), "utf8")) as {
-      precommit?: string;
-    };
-    if (raw.precommit === "bloquear") return "bloquear";
-  } catch {
-    // default
-  }
-  return "avisar";
+  return leerConfig().precommit;
 }
 
 export function guardarModoPrecommit(modo: ModoPrecommit): void {
-  mkdirSync(join(homedir(), ".lupa"), { recursive: true });
-  writeFileSync(join(homedir(), ".lupa", "config.json"), JSON.stringify({ precommit: modo }, null, 2) + "\n", "utf8");
+  guardarConfig({ precommit: modo });
 }

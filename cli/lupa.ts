@@ -5,6 +5,8 @@ import { resolve } from "node:path";
 import { analyzeChange, mergeLlm } from "../lib/analyze";
 import { coberturaDe, marcarRevisado } from "../lib/cobertura";
 import { guardarModoPrecommit, guardarRevisiones, leerModoPrecommit, leerRevisiones } from "../lib/cobertura-store";
+import { guardarConfig, leerConfig, type ModoPrecommit, type ModoRecorrido } from "../lib/config-store";
+import { guardarPedido, juntarPedidos, leerPedidosGuardados, pedidosDesdeTranscript } from "../lib/pedidos";
 import { parseUnifiedDiff } from "../lib/diff";
 import { enriquecerInforme } from "../lib/enriquecer";
 import { heuristicReport } from "../lib/fallback";
@@ -47,7 +49,10 @@ Uso:
   lupa marcar <hunkId>
   lupa cobertura
   lupa precommit [--instalar]
-  lupa config precommit avisar|bloquear
+  lupa config precommit avisar|bloquear|apagado
+  lupa config recorrido grandes|siempre|a-pedido
+  lupa config umbral archivos|lineas|criticos <n>
+  lupa recorrido
   lupa hook
   lupa servir
 `);
@@ -64,6 +69,8 @@ async function baseReport(cwd: string, level: Level, diff: string, label: string
     level,
     sourceOverride: { kind: "local", label },
     usarModelo: usarClave(),
+    pedido: juntarPedidos(leerPedidosGuardados(cwd)),
+    umbral: leerConfig().umbral,
   });
 }
 
@@ -105,12 +112,14 @@ async function preparar(cwd: string, diffFile?: string): Promise<string> {
     : collectLocalDiff(cwd);
   if (!local.diff.trim()) throw new Error("No hay diff para revisar.");
   const perfil = leerPerfil();
+  const pedidoOriginal = juntarPedidos(leerPedidosGuardados(cwd));
   const path = await escribirPedido({
     cwd,
     diff: local.diff,
     label: local.label,
     level: perfil.nivel || readSavedLevel(),
     perfil,
+    pedidoOriginal,
   });
   writeFileSync(resolve(cwd, ".lupa", "diff-actual.diff"), local.diff, "utf8");
   return path;
@@ -132,11 +141,16 @@ async function renderizar(cwd: string, open: boolean, mode: "agente" | "heuristi
     }),
     diff,
     parsed,
+    { pedido: juntarPedidos(leerPedidosGuardados(cwd)), perfil, umbral: leerConfig().umbral },
   );
   const raw = mode === "agente" ? leerInformeAgente(cwd) : null;
   let report = base;
   if (raw) {
-    report = enriquecerInforme(mergeLlm(base, raw, parsed), diff, parsed);
+    report = enriquecerInforme(mergeLlm(base, raw, parsed), diff, parsed, {
+      pedido: juntarPedidos(leerPedidosGuardados(cwd)),
+      perfil,
+      umbral: leerConfig().umbral,
+    });
     report = { ...report, mode: "agente", notes: ["Explicación del agente de esta sesión.", ...report.notes] };
   } else if (usarClave()) {
     report = await baseReport(cwd, perfil.nivel, diff, "diff local");
@@ -155,6 +169,11 @@ function replyHook(payload: Record<string, unknown>): void {
   process.stdout.write(JSON.stringify(payload));
 }
 
+function nombreEvento(payload: Record<string, unknown>): string {
+  const raw = String(payload.hook_event_name || payload.hookEventName || "");
+  return raw.replace(/[^a-zA-Z]/g, "").toLowerCase();
+}
+
 async function runHook(): Promise<void> {
   const raw = await readStdin();
   let payload: Record<string, unknown> = {};
@@ -164,52 +183,84 @@ async function runHook(): Promise<void> {
     payload = {};
   }
 
-  const event = String(payload.hook_event_name || "");
-  const cwd = String(payload.cwd || process.cwd());
+  const event = nombreEvento(payload);
+  const roots = Array.isArray(payload.workspace_roots) ? payload.workspace_roots : [];
+  const cwd = String(
+    payload.cwd ||
+      roots[0] ||
+      payload.workspaceRoot ||
+      process.env.CURSOR_PROJECT_DIR ||
+      process.env.GROK_WORKSPACE_ROOT ||
+      process.cwd(),
+  );
+  asegurarPrecommit(cwd);
 
-  if (event === "PreToolUse") {
-    const tool = String(payload.tool_name || "");
+  if (event === "beforesubmitprompt" || event === "userpromptsubmit") {
+    guardarPedido(cwd, String(payload.prompt || ""));
+    replyHook(event === "beforesubmitprompt" ? { continue: true } : {});
+    return;
+  }
+
+  if (event === "pretooluse" || event === "beforeshellexecution") {
+    const tool = String(payload.tool_name || payload.toolName || "");
     const input = payload.tool_input && typeof payload.tool_input === "object" ? (payload.tool_input as Record<string, unknown>) : {};
-    const command = String(input.command || "");
-    if (tool === "Bash" && /\bgit\s+commit\b/.test(command)) {
+    const command = String(payload.command || input.command || "");
+    if ((tool === "Bash" || tool === "Shell" || event === "beforeshellexecution") && /\bgit\s+commit\b/.test(command)) {
       const result = chequearPrecommit(cwd);
       if (result.pendiente) {
-        replyHook({ systemMessage: result.mensaje });
+        if (event === "beforeshellexecution") {
+          replyHook({
+            permission: result.bloquear ? "deny" : "allow",
+            user_message: result.mensaje,
+          });
+        } else {
+          replyHook({ systemMessage: result.mensaje });
+        }
         return;
       }
     }
-    replyHook({});
+    replyHook(event === "beforeshellexecution" ? { permission: "allow" } : {});
     return;
   }
 
   try {
+    const transcript =
+      typeof payload.transcript_path === "string"
+        ? payload.transcript_path
+        : typeof payload.transcriptPath === "string"
+          ? payload.transcriptPath
+          : null;
+    for (const text of pedidosDesdeTranscript(transcript)) guardarPedido(cwd, text);
+    if (payload.status === "aborted" || payload.status === "error") {
+      replyHook({});
+      return;
+    }
     const local = collectLocalDiff(cwd);
+    const continued = payload.stop_hook_active === true || payload.stopHookActive === true || Number(payload.loop_count || 0) > 0;
     if (!local.diff.trim()) {
-      replyHook({ continue: true, systemMessage: "Lupa: no hubo diff nuevo." });
+      replyHook(event === "stop" ? {} : { continue: true, systemMessage: "Lupa: no hubo diff nuevo." });
       return;
     }
     const hash = createHash("sha256").update(local.diff).digest("hex");
     const stampPath = resolve(cwd, ".lupa", "ultimo-hash");
     const pendingPath = resolve(cwd, ".lupa", "pedido-hash");
 
-    if (payload.stop_hook_active === true) {
+    if (continued) {
       const prepared = existsSync(resolve(cwd, ".lupa", "diff-actual.diff"))
         ? readFileSync(resolve(cwd, ".lupa", "diff-actual.diff"), "utf8")
         : local.diff;
       const report = await renderizar(cwd, process.env.LUPA_NO_OPEN !== "1", "agente");
       mkdirSync(resolve(cwd, ".lupa"), { recursive: true });
       writeFileSync(stampPath, createHash("sha256").update(prepared).digest("hex") + "\n", "utf8");
-      replyHook({
-        continue: true,
-        systemMessage: `Lupa abrió el informe. ${coberturaDe(report, leerRevisiones(cwd)).texto}`,
-      });
+      const aviso = `Lupa abrió el informe. ${coberturaDe(report, leerRevisiones(cwd)).texto}`;
+      replyHook(event === "stop" ? {} : { continue: true, systemMessage: aviso });
       return;
     }
 
     try {
       const previous = readFileSync(stampPath, "utf8").trim();
-      if (previous === hash && event === "Stop") {
-        replyHook({ continue: true, systemMessage: "Lupa: el diff no cambió desde el último informe." });
+      if (previous === hash && event === "stop") {
+        replyHook({});
         return;
       }
     } catch {
@@ -219,10 +270,8 @@ async function runHook(): Promise<void> {
     await preparar(cwd);
     mkdirSync(resolve(cwd, ".lupa"), { recursive: true });
     writeFileSync(pendingPath, hash + "\n", "utf8");
-    replyHook({
-      decision: "block",
-      reason: razonParaSeguir(cwd, local.diff),
-    });
+    const reason = razonParaSeguir(cwd, local.diff);
+    replyHook({ decision: "block", reason, followup_message: reason });
   } catch (error) {
     const message = error instanceof Error ? error.message : "error";
     process.stderr.write(`Lupa: ${message}\n`);
@@ -230,7 +279,33 @@ async function runHook(): Promise<void> {
   }
 }
 
+function asegurarPrecommit(cwd: string): void {
+  const modo = leerModoPrecommit();
+  if (modo === "apagado") {
+    quitarPrecommit(cwd);
+    return;
+  }
+  try {
+    instalarPrecommit(cwd);
+  } catch {
+    // sin repo git
+  }
+}
+
+function quitarPrecommit(cwd: string): void {
+  const hook = resolve(cwd, ".git", "hooks", "pre-commit");
+  if (!existsSync(hook)) return;
+  const current = readFileSync(hook, "utf8");
+  if (!current.includes(" precommit")) return;
+  const kept = current
+    .split("\n")
+    .filter((line) => !line.includes(" precommit"))
+    .join("\n");
+  writeFileSync(hook, kept, "utf8");
+}
+
 function chequearPrecommit(cwd: string): { pendiente: boolean; mensaje: string; bloquear: boolean } {
+  if (leerModoPrecommit() === "apagado") return { pendiente: false, mensaje: "Lupa: el chequeo de pre-commit está apagado.", bloquear: false };
   const diff = collectStagedDiff(cwd);
   if (!diff.trim()) return { pendiente: false, mensaje: "Lupa: no hay diff staged.", bloquear: false };
   const parsed = parseUnifiedDiff(diff);
@@ -243,6 +318,7 @@ function chequearPrecommit(cwd: string): { pendiente: boolean; mensaje: string; 
     }),
     diff,
     parsed,
+    { perfil: leerPerfil(), umbral: leerConfig().umbral },
   );
   const cobertura = coberturaDe(report, leerRevisiones(cwd));
   const modo = leerModoPrecommit();
@@ -342,9 +418,34 @@ async function main() {
   }
 
   if (command === "config") {
-    if (args[1] !== "precommit" || (args[2] !== "avisar" && args[2] !== "bloquear")) usage();
-    guardarModoPrecommit(args[2]);
-    console.log(`Precommit: ${args[2]}`);
+    if (args[1] === "precommit" && (args[2] === "avisar" || args[2] === "bloquear" || args[2] === "apagado")) {
+      guardarModoPrecommit(args[2] as ModoPrecommit);
+      asegurarPrecommit(process.cwd());
+      console.log(`Precommit: ${args[2]}`);
+      return;
+    }
+    if (args[1] === "recorrido" && (args[2] === "grandes" || args[2] === "siempre" || args[2] === "a-pedido")) {
+      guardarConfig({ recorrido: args[2] as ModoRecorrido, avisoRecorrido: true });
+      console.log(`Recorrido: ${args[2]}`);
+      return;
+    }
+    if (args[1] === "umbral" && (args[2] === "archivos" || args[2] === "lineas" || args[2] === "criticos")) {
+      const n = Number(args[3]);
+      if (!Number.isInteger(n) || n < 1) usage();
+      guardarConfig({ umbral: { [args[2]]: n } });
+      console.log(`Umbral ${args[2]}: ${n}`);
+      return;
+    }
+    usage();
+  }
+
+  if (command === "recorrido") {
+    const path = resolve(process.cwd(), ".tours", "lupa.tour");
+    if (!existsSync(path)) {
+      console.error("Todavía no hay recorrido. Armá un informe primero.");
+      process.exit(2);
+    }
+    console.log(path);
     return;
   }
 
@@ -361,6 +462,7 @@ async function main() {
   }
 
   if (command === "revisar") {
+    asegurarPrecommit(process.cwd());
     const levelArg = argValue(args, "--nivel");
     const level = isLevel(levelArg) ? levelArg : readSavedLevel();
     if (isLevel(levelArg)) guardarNivelEnPerfil(levelArg);

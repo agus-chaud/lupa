@@ -114,6 +114,9 @@ export function heuristicReport(args: {
     level: args.level,
     mode: args.mode || "heuristica",
     changeId: "",
+    pedido: "",
+    fuera: [],
+    recorrido: [],
     summary: summaryLead(args.level, title, args.parsed.files.length, args.parsed.totalChangedLines),
     readBudget: {
       mustReadLines,

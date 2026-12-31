@@ -1,0 +1,9 @@
+{
+  "name": "lupa",
+  "version": "0.3.0",
+  "description": "Después de un cambio del agente, pide la explicación a la misma sesión y abre el informe de Lupa.",
+  "author": { "name": "Agus" },
+  "license": "MIT",
+  "hooks": "./hooks/hooks.json",
+  "commands": "./commands/"
+}

@@ -4,9 +4,11 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { coberturaDe, marcarRevisado } from "./cobertura";
 import { guardarRevisiones, leerRevisiones } from "./cobertura-store";
+import { leerConfig } from "./config-store";
 import { adaptarInforme, marcarConocidos, registrarQuiz } from "./perfil";
 import { guardarPerfil, leerPerfil } from "./perfil-store";
 import { renderReportHtml } from "./report-html";
+import { recorridoAutomatico } from "./tamano";
 import type { Report } from "./types";
 
 function reportPath(cwd: string): string {
@@ -28,10 +30,12 @@ export function htmlActual(cwd: string): string {
   const revisiones = leerRevisiones(cwd);
   const adapted = adaptarInforme(report, perfil);
   const cobertura = coberturaDe(report, revisiones);
+  const config = leerConfig();
   return renderReportHtml(adapted, {
     cobertura: cobertura.texto,
     revisados: report.mustRead.filter((item) => revisiones.hunks[item.huella]).map((item) => item.hunkId),
     interactivo: true,
+    recorridoAbierto: recorridoAutomatico(config.recorrido, Boolean(report.tamano?.grande)),
   });
 }
 

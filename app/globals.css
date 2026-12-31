@@ -51,7 +51,7 @@ button.active { outline: 2px solid var(--accent); }
 
 textarea {
   width: 100%;
-  min-height: 140px;
+  min-height: 88px;
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 10px;
@@ -71,3 +71,4 @@ pre {
 .error { color: #8d2b1a; }
 .cobertura { font-weight: 650; }
 label.choice { display: block; margin: 6px 0; }
+input[type="number"] { width: 4.5rem; margin-left: 4px; }

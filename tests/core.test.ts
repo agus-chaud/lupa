@@ -12,7 +12,7 @@ const pago = readFileSync(join(process.cwd(), "samples", "pago.diff"), "utf8");
 
 test("parsea el diff de la muestra de cobro", () => {
   const parsed = parseUnifiedDiff(pago);
-  assert.equal(parsed.files.length, 5);
+  assert.equal(parsed.files.length, 6);
   assert.ok(parsed.hunks.length >= 5);
   assert.ok(parsed.totalChangedLines > 20);
 });

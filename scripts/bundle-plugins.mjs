@@ -7,6 +7,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const targets = [
   join(root, "plugins", "lupa-claude"),
   join(root, "plugins", "lupa-codex"),
+  join(root, "plugins", "lupa-cursor"),
 ];
 
 for (const target of targets) {

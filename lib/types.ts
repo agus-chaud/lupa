@@ -79,12 +79,41 @@ export interface Diagram {
   caption: string;
 }
 
+export type MotivoFuera = "archivo" | "refactor" | "extra";
+
+export interface FueraItem {
+  hunkId: string;
+  file: string;
+  motivo: MotivoFuera;
+  why: string;
+}
+
+export interface TourStep {
+  title: string;
+  file: string;
+  line: number;
+  description: string;
+  fase: string;
+  conceptos: string[];
+}
+
 export interface Report {
   title: string;
   source: SourceInfo;
   level: Level;
   mode: AnalysisMode;
   changeId: string;
+  pedido: string;
+  fuera: FueraItem[];
+  recorrido: TourStep[];
+  tamano?: {
+    archivos: number;
+    lineas: number;
+    criticos: number;
+    grande: boolean;
+    motivos: string[];
+    texto: string;
+  };
   summary: string;
   readBudget: {
     mustReadLines: number;

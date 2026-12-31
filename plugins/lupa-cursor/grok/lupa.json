@@ -1,0 +1,38 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "plugins/lupa-cursor/scripts/lupa.sh hook",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "plugins/lupa-cursor/scripts/lupa.sh hook",
+            "timeout": 90
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "plugins/lupa-cursor/scripts/lupa.sh hook",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}
