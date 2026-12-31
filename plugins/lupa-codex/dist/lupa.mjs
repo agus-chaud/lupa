@@ -544,6 +544,110 @@ async function fetchGithubDiff(target) {
   return { diff, label: target.label, pageUrl: target.pageUrl };
 }
 
+// lib/pipelines.ts
+var PESO_CRITICO = 9;
+function sinComentarios(text) {
+  return text.split("\n").map((line) => sacarComentario(line)).join("\n");
+}
+function sacarComentario(line) {
+  let out = "";
+  let quote = null;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    const next = line[i + 1];
+    if (quote) {
+      out += ch;
+      if (ch === "\\" && next) {
+        out += next;
+        i++;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    if (ch === "#") break;
+    if (ch === "-" && next === "-") break;
+    if (ch === "/" && next === "/") break;
+    out += ch;
+  }
+  return out;
+}
+function codigoDe(hunk) {
+  const added = sinComentarios(hunk.addedText);
+  const deleted = sinComentarios(hunk.deletedText);
+  return { added, deleted, both: `${added}
+${deleted}` };
+}
+function esDbt(file, text) {
+  return /\.(sql|ya?ml)$/i.test(file) || /(^|\/)(models|macros|snapshots|seeds|dbt_project\.ya?ml)/i.test(file) || /\{\{\s*config\s*\(/.test(text);
+}
+function esAirflow(file, text) {
+  return /(^|\/)dags\//i.test(file) || /\b(DAG\s*\(|airflow|schedule_interval|PythonOperator|BashOperator)\b/.test(text);
+}
+function push(found, kind, reason) {
+  if (!found.some((item) => item.reason === reason)) {
+    found.push({ kind, reason, weight: PESO_CRITICO });
+  }
+}
+function riesgosPipeline(hunk) {
+  const { added, deleted, both } = codigoDe(hunk);
+  if (!both.trim()) return [];
+  const found = [];
+  if (/\.mode\(\s*['"]overwrite['"]\s*\)|\bsaveMode\(\s*['"]overwrite['"]|\bmode\s*=\s*['"]overwrite['"]/i.test(both)) {
+    push(found, "datos", "sobrescribe una tabla o datos existentes");
+  }
+  if (/\bsaveAsTable\s*\(/.test(both) && /\boverwrite\b/i.test(both)) {
+    push(found, "datos", "sobrescribe una tabla o datos existentes");
+  }
+  if (/\binsertInto\s*\([^)]*overwrite\s*=\s*True\b/.test(both)) {
+    push(found, "datos", "sobrescribe una tabla o datos existentes");
+  }
+  if (/\boverwriteSchema\b/.test(both)) {
+    push(found, "datos", "reemplaza el esquema de la tabla");
+  }
+  if (/\breplaceWhere\b/.test(both)) {
+    push(found, "datos", "reemplaza filas existentes con replaceWhere");
+  }
+  if (/\bINSERT\s+OVERWRITE\b/i.test(both)) {
+    push(found, "datos", "INSERT OVERWRITE pisa datos existentes");
+  }
+  if (/\bCREATE\s+OR\s+REPLACE\s+(TABLE|VIEW)\b/i.test(both)) {
+    push(found, "datos", "CREATE OR REPLACE reemplaza la tabla o la vista");
+  }
+  if (/\bDROP\s+(TABLE|VIEW|SCHEMA|DATABASE|FUNCTION|INDEX)\b/i.test(both)) {
+    push(found, "datos", "borra una tabla u otro objeto de datos");
+  }
+  if (/\bTRUNCATE\s+(TABLE\s+)?[\w.`"]+/i.test(both)) {
+    push(found, "datos", "vac\xEDa una tabla");
+  }
+  if (/\bDELETE\s+FROM\b/i.test(both)) {
+    push(found, "datos", "borra filas persistidas");
+  }
+  if (/\bVACUUM\b/i.test(both)) {
+    push(found, "datos", "VACUUM puede borrar archivos de datos");
+  }
+  if (/\bdbutils\.fs\.rm\s*\(/.test(both)) {
+    push(found, "efectos", "borra archivos o carpetas");
+  }
+  if (esDbt(hunk.file, both)) {
+    if (/\b(materialized|incremental_strategy|unique_key|on_schema_change|full_refresh)\b/.test(both)) {
+      push(found, "datos", "cambia c\xF3mo dbt materializa o reemplaza el modelo");
+    }
+    if (/\b(unique|not_null|relationships)\b/.test(deleted) && !/\b(unique|not_null|relationships)\b/.test(added)) {
+      push(found, "datos", "saca un test dbt unique, not_null o relationships");
+    }
+  }
+  if (esAirflow(hunk.file, both) && /\b(schedule_interval|schedule|catchup|start_date|retries)\s*=/.test(both)) {
+    push(found, "efectos", "cambia cu\xE1ndo o c\xF3mo corre un DAG");
+  }
+  return found;
+}
+
 // lib/heuristics.ts
 var FILE_RULES = [
   { re: /(^|\/)(auth|login|session|oauth|jwt|passport|permission|rbac|acl|security)/i, kind: "seguridad", reason: "el archivo toca autenticaci\xF3n o permisos", weight: 8 },
@@ -645,6 +749,11 @@ ${rawText.match(/INSERT INTO|DELETE FROM|DROP TABLE|\bSELECT\b[^;"'`\n]{0,300}?\
         kinds.push(rule.kind);
         reasons.push(rule.reason);
       }
+    }
+    for (const riesgo of riesgosPipeline(hunk)) {
+      score += riesgo.weight;
+      kinds.push(riesgo.kind);
+      reasons.push(riesgo.reason);
     }
   }
   const deletedGuard = hunk.deletedText.match(
@@ -1419,6 +1528,9 @@ function detectarTrampas(parsed) {
       reasons.push("toca config, CI o variables de entorno");
     } else if (/\bprocess\.env\.[A-Z0-9_]+\b/.test(added) && !esTest(hunk.file) && /(config|env|settings)/i.test(hunk.file)) {
       reasons.push("toca variables de entorno");
+    }
+    for (const riesgo of riesgosPipeline(hunk)) {
+      reasons.push(riesgo.reason);
     }
     if (!reasons.length) continue;
     found.push({

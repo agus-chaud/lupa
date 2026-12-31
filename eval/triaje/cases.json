@@ -4,14 +4,13 @@
       "id": "spark-overwrite-pipelines",
       "diff": "spark-overwrite-pipelines.diff",
       "expected": "mustRead",
-      "xfail": true,
-      "why": "append -> overwrite + overwriteSchema. Hoy se escapa si el archivo vive bajo pipelines/."
+      "why": "append -> overwrite + overwriteSchema reemplaza datos y esquema"
     },
     {
       "id": "spark-overwrite-jobs",
       "diff": "spark-overwrite-jobs.diff",
       "expected": "mustRead",
-      "why": "mismo overwrite; hoy entra porque la carpeta se llama jobs"
+      "why": "mismo cambio; debe marcarse por la escritura, no por el nombre jobs"
     },
     {
       "id": "dbt-insert-overwrite",
@@ -29,8 +28,13 @@
       "id": "airflow-catchup-on",
       "diff": "airflow-catchup-on.diff",
       "expected": "mustRead",
-      "xfail": true,
-      "why": "activar catchup puede disparar muchas corridas históricas. Hoy se escapa."
+      "why": "activar catchup puede disparar muchas corridas históricas"
+    },
+    {
+      "id": "dbt-drop-tests",
+      "diff": "dbt-drop-tests.diff",
+      "expected": "mustRead",
+      "why": "saca tests unique, not_null y relationships"
     },
     {
       "id": "pago-sample",
@@ -49,6 +53,12 @@
       "diff": "rename-variable.diff",
       "expected": "skim",
       "why": "renombre local sin efectos"
+    },
+    {
+      "id": "overwrite-comentario",
+      "diff": "overwrite-comentario.diff",
+      "expected": "skim",
+      "why": "la palabra overwrite solo aparece en un comentario"
     }
   ]
 }
