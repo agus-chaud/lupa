@@ -121,6 +121,8 @@ export interface Report {
     percent: number;
   };
   mustRead: MustReadItem[];
+  // Huellas de todos los hunks que vio el informe, críticos o no. El pre-commit las usa para saber qué ya juzgó.
+  vistas?: string[];
   skim: SkimItem[];
   diagram: Diagram;
   quiz: QuizQuestion[];

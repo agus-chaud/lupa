@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { analyzeChange, mergeLlm } from "../lib/analyze";
 import { coberturaDe, marcarRevisado } from "../lib/cobertura";
 import { guardarModoPrecommit, guardarRevisiones, leerModoPrecommit, leerRevisiones } from "../lib/cobertura-store";
-import { guardarConfig, leerConfig, type ModoPrecommit, type ModoRecorrido } from "../lib/config-store";
+import { abrirAutomatico, guardarConfig, leerConfig, type ModoAbrir, type ModoPrecommit, type ModoRecorrido } from "../lib/config-store";
 import { guardarPedido, juntarPedidos, leerPedidosGuardados, pedidosDesdeTranscript } from "../lib/pedidos";
 import { parseUnifiedDiff } from "../lib/diff";
 import { enriquecerInforme } from "../lib/enriquecer";
@@ -14,14 +14,17 @@ import { abrirInformeLocal, servirInforme } from "../lib/informe-local";
 import { readSavedLevel } from "../lib/level-store";
 import { esGitCommit } from "../lib/git-commit";
 import { excluirArtefactosLupa } from "../lib/artefactos";
-import { collectLocalDiff, collectStagedDiff, collectTurnDiff, headActual } from "../lib/localdiff";
-import { lineaHookPrecommit, sinLineasLupa } from "../lib/runner";
+import { collectLocalDiff, collectStagedDiff, collectTurnDiff, fotoNoTrackeados, headActual, leerFotoNoTrackeados } from "../lib/localdiff";
+import { necesitaAgente } from "../lib/pedir";
+import { guardarRutaPlugin } from "../lib/ruta-plugin";
+import { hooksDelRepo, lineaHookPrecommit, sinLineasLupa } from "../lib/runner";
+import { itemsPrecommit } from "../lib/precommit";
 import { writeReport } from "../lib/open-report";
 import { escribirPedido, informeAgentePath, leerInformeAgente, razonParaSeguir } from "../lib/pedido";
 import { marcarConocidos } from "../lib/perfil";
 import { guardarNivelEnPerfil, guardarPerfil, leerPerfil } from "../lib/perfil-store";
 import { extractSymbols } from "../lib/symbols";
-import { isLevel, type Level, type Report } from "../lib/types";
+import { isLevel, type Level, type MustReadItem, type Report } from "../lib/types";
 
 function argValue(args: string[], name: string): string | undefined {
   const index = args.indexOf(name);
@@ -54,6 +57,7 @@ Uso:
   lupa precommit [--instalar]
   lupa config precommit avisar|bloquear|apagado
   lupa config recorrido grandes|siempre|a-pedido
+  lupa config abrir nunca|grandes|siempre
   lupa config umbral archivos|lineas|criticos <n>
   lupa recorrido
   lupa hook
@@ -66,13 +70,13 @@ function usarClave(): boolean {
   return process.env.LUPA_USAR_CLAVE === "1";
 }
 
-async function baseReport(cwd: string, level: Level, diff: string, label: string): Promise<Report> {
+async function baseReport(cwd: string, level: Level, diff: string, label: string, sesion?: string): Promise<Report> {
   return analyzeChange({
     diff,
     level,
     sourceOverride: { kind: "local", label },
     usarModelo: usarClave(),
-    pedido: juntarPedidos(leerPedidosGuardados(cwd)),
+    pedido: juntarPedidos(leerPedidosGuardados(cwd, sesion)),
     umbral: leerConfig().umbral,
   });
 }
@@ -111,7 +115,7 @@ async function runReview(opts: {
   return { path, skipped: false, report };
 }
 
-async function preparar(cwd: string, diffFile?: string, dado?: { diff: string; label: string }): Promise<string> {
+async function preparar(cwd: string, diffFile?: string, dado?: { diff: string; label: string }, sesion?: string): Promise<string> {
   const local = dado
     ? dado
     : diffFile
@@ -123,7 +127,7 @@ async function preparar(cwd: string, diffFile?: string, dado?: { diff: string; l
     : collectLocalDiff(cwd);
   if (!local.diff.trim()) throw new Error("No hay diff para revisar.");
   const perfil = leerPerfil();
-  const pedidoOriginal = juntarPedidos(leerPedidosGuardados(cwd));
+  const pedidoOriginal = juntarPedidos(leerPedidosGuardados(cwd, sesion));
   // El JSON del cambio anterior no puede explicar este: se borra antes de pedir uno nuevo.
   rmSync(informeAgentePath(cwd), { force: true });
   const path = await escribirPedido({
@@ -138,7 +142,12 @@ async function preparar(cwd: string, diffFile?: string, dado?: { diff: string; l
   return path;
 }
 
-async function renderizar(cwd: string, open: boolean, mode: "agente" | "heuristica" = "agente"): Promise<Report> {
+async function renderizar(
+  cwd: string,
+  open: boolean | "auto",
+  mode: "agente" | "heuristica" = "agente",
+  sesion?: string,
+): Promise<Report> {
   const diffPath = resolve(cwd, ".lupa", "diff-actual.diff");
   const diff = existsSync(diffPath) ? readFileSync(diffPath, "utf8") : collectLocalDiff(cwd).diff;
   if (!diff.trim()) throw new Error("No hay diff para renderizar.");
@@ -154,19 +163,19 @@ async function renderizar(cwd: string, open: boolean, mode: "agente" | "heuristi
     }),
     diff,
     parsed,
-    { pedido: juntarPedidos(leerPedidosGuardados(cwd)), perfil, umbral: leerConfig().umbral },
+    { pedido: juntarPedidos(leerPedidosGuardados(cwd, sesion)), perfil, umbral: leerConfig().umbral },
   );
   const raw = mode === "agente" ? leerInformeAgente(cwd) : null;
   let report = base;
   if (raw) {
     report = enriquecerInforme(mergeLlm(base, raw, parsed), diff, parsed, {
-      pedido: juntarPedidos(leerPedidosGuardados(cwd)),
+      pedido: juntarPedidos(leerPedidosGuardados(cwd, sesion)),
       perfil,
       umbral: leerConfig().umbral,
     });
     report = { ...report, mode: "agente", notes: ["Explicación del agente de esta sesión.", ...report.notes] };
   } else if (usarClave()) {
-    report = await baseReport(cwd, perfil.nivel, diff, "diff local");
+    report = await baseReport(cwd, perfil.nivel, diff, "diff local", sesion);
   } else if (mode === "agente") {
     report = {
       ...base,
@@ -174,7 +183,9 @@ async function renderizar(cwd: string, open: boolean, mode: "agente" | "heuristi
     };
   }
   writeReport(cwd, report);
-  if (open) await abrirInformeLocal(cwd);
+  // "auto" es lo que usan los hooks: abre según lupa config abrir (por defecto, solo en cambios grandes).
+  const abrir = open === "auto" ? process.env.LUPA_NO_OPEN !== "1" && abrirAutomatico(leerConfig().abrir, Boolean(report.tamano?.grande)) : open;
+  if (abrir) await abrirInformeLocal(cwd);
   return report;
 }
 
@@ -193,8 +204,24 @@ function esStopCursor(payload: Record<string, unknown>): boolean {
 
 // La terminal de Grok Build manda solo campos camelCase y su Stop no puede seguir el turno:
 // la doc dice que la salida de los eventos que no son PreToolUse ni UserPromptSubmit se ignora.
-function stopNoSigue(payload: Record<string, unknown>): boolean {
+function esTerminalGrok(payload: Record<string, unknown>): boolean {
   return typeof payload.hookEventName === "string" && payload.hook_event_name === undefined;
+}
+
+function stopNoSigue(payload: Record<string, unknown>): boolean {
+  return esTerminalGrok(payload);
+}
+
+function sesionDe(payload: Record<string, unknown>): string {
+  return String(payload.session_id || payload.sessionId || payload.conversation_id || "").slice(0, 200);
+}
+
+function esClaudeCode(payload: Record<string, unknown>): boolean {
+  return typeof payload.permission_mode === "string" && typeof payload.hook_event_name === "string";
+}
+
+function fotoTurnoPath(cwd: string): string {
+  return resolve(cwd, ".lupa", "no-trackeados-turno");
 }
 
 function headTurnoPath(cwd: string): string {
@@ -217,6 +244,29 @@ function herramientaShell(tool: string): boolean {
 function inputHerramienta(payload: Record<string, unknown>): Record<string, unknown> {
   const raw = payload.tool_input ?? payload.toolInput;
   return raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+}
+
+// Cada cliente tiene su forma documentada de negar un PreToolUse, y se manda solo esa.
+// La terminal de Grok Build (campos camelCase) usa decision "deny" y reason. Claude Code y Codex (snake_case)
+// usan hookSpecificOutput: en Claude Code, decision y reason arriba de todo están deprecados en PreToolUse
+// y "deny" nunca fue un valor válido. Un payload que trae los dos estilos recibe las dos formas.
+function negarPreToolUse(payload: Record<string, unknown>, mensaje: string): Record<string, unknown> {
+  const camel = typeof payload.hookEventName === "string";
+  const snake = typeof payload.hook_event_name === "string";
+  const out: Record<string, unknown> = {};
+  if (snake || !camel) {
+    out.hookSpecificOutput = {
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: mensaje,
+    };
+    out.systemMessage = mensaje;
+  }
+  if (camel) {
+    out.decision = "deny";
+    out.reason = mensaje;
+  }
+  return out;
 }
 
 function respuestaStop(payload: Record<string, unknown>, reason: string | null): Record<string, unknown> {
@@ -251,16 +301,17 @@ async function runHook(): Promise<void> {
       process.env.GROK_WORKSPACE_ROOT ||
       process.cwd(),
   );
+  const sesion = sesionDe(payload);
   asegurarPrecommit(cwd);
   excluirArtefactosLupa(cwd);
+  guardarRutaPlugin();
 
   if (event === "beforesubmitprompt" || event === "userpromptsubmit") {
-    guardarPedido(cwd, String(payload.prompt || ""));
+    guardarPedido(cwd, String(payload.prompt || ""), sesion);
     const head = headActual(cwd);
-    if (head) {
-      mkdirSync(resolve(cwd, ".lupa"), { recursive: true });
-      writeFileSync(headTurnoPath(cwd), head + "\n", "utf8");
-    }
+    mkdirSync(resolve(cwd, ".lupa"), { recursive: true });
+    if (head) writeFileSync(headTurnoPath(cwd), head + "\n", "utf8");
+    writeFileSync(fotoTurnoPath(cwd), fotoNoTrackeados(cwd) + "\n", "utf8");
     replyHook(event === "beforesubmitprompt" ? { continue: true } : {});
     return;
   }
@@ -278,16 +329,7 @@ async function runHook(): Promise<void> {
             user_message: result.mensaje,
           });
         } else if (result.bloquear) {
-          replyHook({
-            hookSpecificOutput: {
-              hookEventName: "PreToolUse",
-              permissionDecision: "deny",
-              permissionDecisionReason: result.mensaje,
-            },
-            decision: "deny",
-            reason: result.mensaje,
-            systemMessage: result.mensaje,
-          });
+          replyHook(negarPreToolUse(payload, result.mensaje));
         } else {
           replyHook({ systemMessage: result.mensaje });
         }
@@ -305,12 +347,13 @@ async function runHook(): Promise<void> {
         : typeof payload.transcriptPath === "string"
           ? payload.transcriptPath
           : null;
-    for (const text of pedidosDesdeTranscript(transcript, cwd)) guardarPedido(cwd, text);
+    for (const text of pedidosDesdeTranscript(transcript, cwd)) guardarPedido(cwd, text, sesion, false);
     if (payload.status === "aborted" || payload.status === "error") {
       replyHook({});
       return;
     }
-    const local = collectTurnDiff(cwd, leerTexto(headTurnoPath(cwd)));
+    const foto = existsSync(fotoTurnoPath(cwd)) ? leerFotoNoTrackeados(leerTexto(fotoTurnoPath(cwd))) : undefined;
+    const local = collectTurnDiff(cwd, leerTexto(headTurnoPath(cwd)), foto);
     const continued = payload.stop_hook_active === true || payload.stopHookActive === true || Number(payload.loop_count || 0) > 0;
     if (!local.diff.trim()) {
       replyHook(esStopCursor(payload) || event === "stop" ? {} : { continue: true, systemMessage: "Lupa: no hubo diff nuevo." });
@@ -330,11 +373,11 @@ async function runHook(): Promise<void> {
     // Se renderiza si el cliente avisa que es la vuelta del pedido, si este mismo diff ya se pidió una vez
     // (no depende de un campo del cliente) o si el cliente no puede seguir el turno.
     if (continued || yaPedido || sinSeguir) {
-      if (!continued && !yaPedido) await preparar(cwd, undefined, local);
+      if (!continued && !yaPedido) await preparar(cwd, undefined, local, sesion);
       const prepared = existsSync(resolve(cwd, ".lupa", "diff-actual.diff"))
         ? readFileSync(resolve(cwd, ".lupa", "diff-actual.diff"), "utf8")
         : local.diff;
-      const report = await renderizar(cwd, process.env.LUPA_NO_OPEN !== "1", sinSeguir && !yaPedido && !continued ? "heuristica" : "agente");
+      const report = await renderizar(cwd, "auto", sinSeguir && !yaPedido && !continued ? "heuristica" : "agente", sesion);
       mkdirSync(resolve(cwd, ".lupa"), { recursive: true });
       writeFileSync(stampPath, createHash("sha256").update(prepared).digest("hex") + "\n", "utf8");
       rmSync(pendingPath, { force: true });
@@ -343,7 +386,18 @@ async function runHook(): Promise<void> {
       return;
     }
 
-    await preparar(cwd, undefined, local);
+    // Un cambio chico sin nada crítico no le cuesta un turno al agente: se queda con el triaje heurístico.
+    const necesita = necesitaAgente(local.diff, leerConfig().umbral);
+    if (!necesita.pedir) {
+      await preparar(cwd, undefined, local, sesion);
+      const report = await renderizar(cwd, "auto", "heuristica", sesion);
+      writeFileSync(stampPath, hash + "\n", "utf8");
+      const linea = `Lupa: cambio chico sin líneas críticas, no hizo falta pedir el informe. ${coberturaDe(report, leerRevisiones(cwd)).texto}`;
+      replyHook(esClaudeCode(payload) ? { systemMessage: linea } : {});
+      return;
+    }
+
+    await preparar(cwd, undefined, local, sesion);
     mkdirSync(resolve(cwd, ".lupa"), { recursive: true });
     writeFileSync(pendingPath, hash + "\n", "utf8");
     const reason = razonParaSeguir(cwd, local.diff);
@@ -362,16 +416,38 @@ function asegurarPrecommit(cwd: string): void {
     return;
   }
   try {
-    if (instalarPrecommit(cwd)) {
-      process.stderr.write("Lupa instaló el aviso de pre-commit en .git/hooks/pre-commit. Por defecto solo avisa y no frena el commit.\n");
+    const result = instalarPrecommit(cwd);
+    if (result === "instalado") {
+      process.stderr.write("Lupa instaló el aviso de pre-commit en el hook de git del repo. Por defecto solo avisa y no frena el commit.\n");
+    } else if (result === "hooksPath") {
+      avisarHooksPath(cwd);
     }
   } catch {
-    // sin repo git
+    // sin permiso para escribir el hook: Lupa sigue igual
   }
 }
 
+// Con core.hooksPath (husky y parecidos) Lupa no escribe el hook: lo dice una sola vez por repo.
+function avisarHooksPath(cwd: string): void {
+  const hooks = hooksDelRepo(cwd);
+  if (!hooks?.hooksPath) return;
+  const marca = resolve(cwd, ".lupa", "aviso-hooks-path");
+  if (existsSync(marca)) return;
+  try {
+    mkdirSync(resolve(cwd, ".lupa"), { recursive: true });
+    writeFileSync(marca, hooks.hooksPath + "\n", "utf8");
+  } catch {
+    // sin .lupa escribible
+  }
+  process.stderr.write(
+    `Lupa no instaló el aviso de pre-commit: este repo usa core.hooksPath (${hooks.hooksPath}). Para sumarlo, agregá \`lupa precommit\` a tu hook de pre-commit.\n`,
+  );
+}
+
 function quitarPrecommit(cwd: string): void {
-  const hook = resolve(cwd, ".git", "hooks", "pre-commit");
+  const hooks = hooksDelRepo(cwd);
+  if (!hooks) return;
+  const hook = resolve(hooks.dir, "pre-commit");
   if (!existsSync(hook)) return;
   const current = readFileSync(hook, "utf8");
   const kept = sinLineasLupa(current);
@@ -379,39 +455,48 @@ function quitarPrecommit(cwd: string): void {
   writeFileSync(hook, kept, "utf8");
 }
 
+function informeGuardado(cwd: string): Report | null {
+  try {
+    return JSON.parse(readFileSync(resolve(cwd, ".lupa", "informe.json"), "utf8")) as Report;
+  } catch {
+    return null;
+  }
+}
+
+function itemsStaged(cwd: string): MustReadItem[] {
+  const perfil = leerPerfil();
+  return itemsPrecommit(collectStagedDiff(cwd), informeGuardado(cwd), {
+    nivel: perfil.nivel,
+    perfil,
+    umbral: leerConfig().umbral,
+  });
+}
+
 function chequearPrecommit(cwd: string): { pendiente: boolean; mensaje: string; bloquear: boolean } {
   if (leerModoPrecommit() === "apagado") return { pendiente: false, mensaje: "Lupa: el chequeo de pre-commit está apagado.", bloquear: false };
   const diff = collectStagedDiff(cwd);
   if (!diff.trim()) return { pendiente: false, mensaje: "Lupa: no hay diff staged.", bloquear: false };
-  const parsed = parseUnifiedDiff(diff);
-  const report = enriquecerInforme(
-    heuristicReport({
-      parsed,
-      source: { kind: "local", label: "diff staged" },
-      level: leerPerfil().nivel,
-      symbols: [],
-    }),
-    diff,
-    parsed,
-    { perfil: leerPerfil(), umbral: leerConfig().umbral },
-  );
-  const cobertura = coberturaDe(report, leerRevisiones(cwd));
+  const items = itemsStaged(cwd);
+  const cobertura = coberturaDe({ mustRead: items } as Report, leerRevisiones(cwd));
   const modo = leerModoPrecommit();
   if (!cobertura.pendientes.length) {
     return { pendiente: false, mensaje: `Lupa: ${cobertura.texto}`, bloquear: false };
   }
-  const mensaje = `Lupa: ${cobertura.texto} Falta revisar: ${cobertura.pendientes.join(", ")}.`;
+  const mensaje = `Lupa: ${cobertura.texto} Falta revisar: ${cobertura.pendientes.join(", ")}. Marcalos con lupa marcar <hunk>.`;
   return { pendiente: true, mensaje, bloquear: modo === "bloquear" };
 }
 
-function instalarPrecommit(cwd: string): boolean {
-  const hook = resolve(cwd, ".git", "hooks", "pre-commit");
+function instalarPrecommit(cwd: string): "instalado" | "ya-estaba" | "sin-repo" | "hooksPath" {
+  const hooks = hooksDelRepo(cwd);
+  if (!hooks) return "sin-repo";
+  if (hooks.hooksPath) return "hooksPath";
+  const hook = resolve(hooks.dir, "pre-commit");
   const block = lineaHookPrecommit(leerModoPrecommit());
-  mkdirSync(resolve(cwd, ".git", "hooks"), { recursive: true });
+  mkdirSync(hooks.dir, { recursive: true });
   if (!existsSync(hook)) {
     writeFileSync(hook, "#!/bin/sh\n" + block, "utf8");
     chmodSync(hook, 0o755);
-    return true;
+    return "instalado";
   }
   const current = readFileSync(hook, "utf8");
   const yaEstaba = current.includes("# lupa-precommit");
@@ -420,7 +505,7 @@ function instalarPrecommit(cwd: string): boolean {
     writeFileSync(hook, next, "utf8");
     chmodSync(hook, 0o755);
   }
-  return !yaEstaba;
+  return yaEstaba ? "ya-estaba" : "instalado";
 }
 
 async function main() {
@@ -479,16 +564,23 @@ async function main() {
 
   if (command === "marcar") {
     const hunkId = args[1];
-    const reportRaw = readFileSync(resolve(process.cwd(), ".lupa", "informe.json"), "utf8");
-    const report = JSON.parse(reportRaw) as Report;
-    const item = report.mustRead.find((row) => row.hunkId === hunkId);
+    if (!hunkId) usage();
+    const report = informeGuardado(process.cwd());
+    // Primero en el informe; si no está, en lo que pide el pre-commit sobre lo staged, para que nunca quede trabado.
+    const item =
+      report?.mustRead.find((row) => row.hunkId === hunkId) ||
+      itemsStaged(process.cwd()).find((row) => row.hunkId === hunkId);
     if (!item) {
-      console.error("No encontré ese hunk en el informe actual.");
+      console.error("No encontré ese hunk ni en el informe actual ni en lo staged.");
       process.exit(2);
     }
-    guardarRevisiones(process.cwd(), marcarRevisado(leerRevisiones(process.cwd()), item.huella, item.hunkId, report.changeId));
-    writeReport(process.cwd(), report);
-    console.log(coberturaDe(report, leerRevisiones(process.cwd())).texto);
+    guardarRevisiones(process.cwd(), marcarRevisado(leerRevisiones(process.cwd()), item.huella, item.hunkId, report?.changeId || ""));
+    if (report) {
+      writeReport(process.cwd(), report);
+      console.log(coberturaDe(report, leerRevisiones(process.cwd())).texto);
+    } else {
+      console.log(`Marcado: ${item.hunkId}`);
+    }
     return;
   }
 
@@ -510,6 +602,11 @@ async function main() {
     if (args[1] === "recorrido" && (args[2] === "grandes" || args[2] === "siempre" || args[2] === "a-pedido")) {
       guardarConfig({ recorrido: args[2] as ModoRecorrido, avisoRecorrido: true });
       console.log(`Recorrido: ${args[2]}`);
+      return;
+    }
+    if (args[1] === "abrir" && (args[2] === "nunca" || args[2] === "grandes" || args[2] === "siempre")) {
+      guardarConfig({ abrir: args[2] as ModoAbrir });
+      console.log(`Abrir el informe: ${args[2]}`);
       return;
     }
     if (args[1] === "umbral" && (args[2] === "archivos" || args[2] === "lineas" || args[2] === "criticos")) {
@@ -534,8 +631,17 @@ async function main() {
 
   if (command === "precommit") {
     if (hasFlag(args, "--instalar")) {
-      const nuevo = instalarPrecommit(process.cwd());
-      console.log(nuevo ? "Hook de pre-commit instalado. Por defecto solo avisa y no frena el commit." : "El hook de pre-commit ya estaba instalado. Por defecto solo avisa.");
+      const result = instalarPrecommit(process.cwd());
+      if (result === "sin-repo") {
+        console.error("Esta carpeta no está dentro de un repo git. No instalé nada.");
+        process.exit(2);
+      }
+      if (result === "hooksPath") {
+        const hooks = hooksDelRepo(process.cwd());
+        console.error(`Este repo usa core.hooksPath (${hooks?.hooksPath}), así que git no lee .git/hooks. No instalé nada: agregá \`lupa precommit\` a tu hook de pre-commit.`);
+        process.exit(2);
+      }
+      console.log(result === "instalado" ? "Hook de pre-commit instalado. Por defecto solo avisa y no frena el commit." : "El hook de pre-commit ya estaba instalado. Por defecto solo avisa.");
       return;
     }
     try {

@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 export type ModoPrecommit = "avisar" | "bloquear" | "apagado";
 export type ModoRecorrido = "grandes" | "siempre" | "a-pedido";
+export type ModoAbrir = "nunca" | "grandes" | "siempre";
 
 export interface Umbrales {
   archivos: number;
@@ -14,6 +15,8 @@ export interface Umbrales {
 export interface LupaConfig {
   precommit: ModoPrecommit;
   recorrido: ModoRecorrido;
+  // Cuándo abren el navegador los hooks. Por defecto solo en cambios grandes, para no abrir una pestaña por turno.
+  abrir: ModoAbrir;
   umbral: Umbrales;
   avisoRecorrido: boolean;
 }
@@ -45,13 +48,14 @@ export function leerConfig(): LupaConfig {
     raw.recorrido === "siempre" || raw.recorrido === "a-pedido" || raw.recorrido === "grandes"
       ? raw.recorrido
       : "grandes";
+  const abrir: ModoAbrir = raw.abrir === "nunca" || raw.abrir === "siempre" ? raw.abrir : "grandes";
   const umbralRaw = raw.umbral && typeof raw.umbral === "object" ? (raw.umbral as Record<string, unknown>) : {};
   const umbral: Umbrales = {
     archivos: entero(umbralRaw.archivos, UMBRAL_DEFAULT.archivos),
     lineas: entero(umbralRaw.lineas, UMBRAL_DEFAULT.lineas),
     criticos: entero(umbralRaw.criticos, UMBRAL_DEFAULT.criticos),
   };
-  return { precommit, recorrido, umbral, avisoRecorrido: raw.avisoRecorrido === true };
+  return { precommit, recorrido, abrir, umbral, avisoRecorrido: raw.avisoRecorrido === true };
 }
 
 function entero(value: unknown, fallback: number): number {
@@ -74,4 +78,10 @@ export function guardarConfig(patch: Partial<Omit<LupaConfig, "umbral">> & { umb
 
 export function modoRecorrido(): ModoRecorrido {
   return leerConfig().recorrido;
+}
+
+export function abrirAutomatico(modo: ModoAbrir, grande: boolean): boolean {
+  if (modo === "siempre") return true;
+  if (modo === "nunca") return false;
+  return grande;
 }

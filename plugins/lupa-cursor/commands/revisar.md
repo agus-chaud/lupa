@@ -3,6 +3,8 @@ name: revisar
 description: Arma el informe de Lupa sobre el diff actual y lo abre
 ---
 
+Antes de empezar: el script es `"${CURSOR_PLUGIN_ROOT}/scripts/lupa.sh"`. Si esa ruta no existe (porque la variable llegó vacía), usá la ruta que está en `~/.lupa/ruta-cursor`, que Lupa deja ahí en el primer hook.
+
 Lupa usa tu sesión, no una API key.
 
 1. Si pediste un nivel, guardalo con `"${CURSOR_PLUGIN_ROOT}/scripts/lupa.sh" nivel junior|semi|senior`.

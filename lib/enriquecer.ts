@@ -74,6 +74,7 @@ export function enriquecerInforme(
     tamano: medirCambio(parsed, conTrampas, extra?.umbral || UMBRAL_DEFAULT),
   };
   const ajustado = acercarPresupuesto(filled, parsed);
+  ajustado.vistas = parsed.hunks.map((hunk) => huellaDe(hunk.id, hunk.addedText, hunk.deletedText));
   ajustado.recorrido = adaptarRecorrido({ ...ajustado, recorrido: armarRecorrido(parsed, ajustado, perfil) }, perfil).recorrido;
   return ajustado;
 }
