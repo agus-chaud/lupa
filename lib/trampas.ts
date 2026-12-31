@@ -38,9 +38,27 @@ function esTest(file: string): boolean {
   return /\.(test|spec)\.[jt]sx?$|(^|\/)(__tests__|tests?|spec)\//i.test(file);
 }
 
+function esTextoOMuestra(file: string): boolean {
+  return /\.(md|mdx|txt|rst|diff|patch)$/i.test(file)
+    || /(^|\/)(samples|docs)\//i.test(file)
+    || /(^|\/)(readme|changelog|license|contributing)(\.|$)/i.test(file);
+}
+
+function esGenerado(file: string): boolean {
+  return /\.tsbuildinfo$/i.test(file)
+    || /\.map$/i.test(file)
+    || /(^|\/)(dist|build|coverage|out|\.next)\//i.test(file);
+}
+
 function esConfig(file: string): boolean {
-  return /(^|\/)(\.github\/workflows\/|Dockerfile|docker-compose|\.env|tsconfig|eslint|biome|ruff|prettier|next\.config|vite\.config|jest\.config|vitest\.config|origin\.ci)/i.test(file)
+  if (esGenerado(file) || esTextoOMuestra(file)) return false;
+  return /(^|\/)(\.github\/workflows\/[^/]+|Dockerfile|docker-compose[^/]*|\.env[^/]*|tsconfig(\.[^/]+)?\.json|eslint\.config\.[^/]+|\.eslintrc[^/]*|biome\.jsonc?|ruff\.toml|\.ruff\.toml|prettier\.config\.[^/]+|\.prettierrc[^/]*|next\.config\.[^/]+|vite\.config\.[^/]+|jest\.config\.[^/]+|vitest\.config\.[^/]+|origin\.ci\.[^/]+)$/i.test(file)
     || /\.(ya?ml)$/i.test(file) && /(^|\/)(\.github|ci|workflows)\//i.test(file);
+}
+
+function pareceDirectiva(line: string): boolean {
+  return /^\s*(\/\/|\/\*|#|--|<!--)\s*(eslint-disable|@ts-ignore|@ts-expect-error|@ts-nocheck|noqa|nolint|biome-ignore|prettier-ignore|type:\s*ignore)/i.test(line)
+    || /^\s*#\s*(noqa|type:\s*ignore)\b/i.test(line);
 }
 
 function esManifiesto(file: string): boolean {
@@ -49,7 +67,7 @@ function esManifiesto(file: string): boolean {
 
 function depsNuevas(hunk: ParsedHunk): boolean {
   if (!/package\.json$/.test(hunk.file)) return false;
-  return /^\+\s*"[^"]+"\s*:\s*"[^"]+"/m.test(hunk.addedText) && /dependencies|devDependencies|optionalDependencies/.test(hunk.addedText + hunk.deletedText + hunk.header);
+  return /^\s*"[^"]+"\s*:\s*"[^"]+"/m.test(hunk.addedText) && /dependencies|devDependencies|optionalDependencies/.test(hunk.addedText + hunk.deletedText + hunk.header);
 }
 
 export function detectarTrampas(parsed: ParsedDiff): Trampa[] {
@@ -58,11 +76,13 @@ export function detectarTrampas(parsed: ParsedDiff): Trampa[] {
     const added = hunk.addedText;
     const deleted = hunk.deletedText;
     const reasons: string[] = [];
+    if (esTextoOMuestra(hunk.file) || esGenerado(hunk.file)) continue;
 
-    if (DISABLE.some((re) => re.test(added))) {
+    const lineasAgregadas = added.split("\n");
+    if (lineasAgregadas.some((line) => pareceDirectiva(line) && DISABLE.some((re) => re.test(line)))) {
       reasons.push("agrega un silencio de lint o de tipos");
     }
-    if (SKIP_TEST.some((re) => re.test(added))) {
+    if (!esTextoOMuestra(hunk.file) && SKIP_TEST.some((re) => re.test(added)) && (esTest(hunk.file) || /\.(py|go|rs|java|rb)$/i.test(hunk.file))) {
       reasons.push("saltea un test");
     }
     if (esTest(hunk.file) && hunk.deletions > 0 && (hunk.additions === 0 || deleted.split("\n").some((line) => ASSERT.test(line)))) {

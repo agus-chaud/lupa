@@ -12,7 +12,9 @@ import { enriquecerInforme } from "../lib/enriquecer";
 import { heuristicReport } from "../lib/fallback";
 import { abrirInformeLocal, servirInforme } from "../lib/informe-local";
 import { readSavedLevel } from "../lib/level-store";
+import { esGitCommit } from "../lib/git-commit";
 import { collectLocalDiff, collectStagedDiff } from "../lib/localdiff";
+import { lineaHookPrecommit } from "../lib/runner";
 import { writeReport } from "../lib/open-report";
 import { escribirPedido, leerInformeAgente, razonParaSeguir } from "../lib/pedido";
 import { marcarConocidos } from "../lib/perfil";
@@ -84,7 +86,9 @@ async function runReview(opts: {
   let diff = "";
   let label = "diff local";
   if (opts.diffFile) {
-    diff = readFileSync(resolve(opts.cwd, opts.diffFile), "utf8");
+    const path = resolve(opts.cwd, opts.diffFile);
+    if (!existsSync(path)) throw new Error(`No encontré el diff ${opts.diffFile}.`);
+    diff = readFileSync(path, "utf8");
     label = opts.diffFile;
   } else {
     const local = collectLocalDiff(opts.cwd);
@@ -108,7 +112,11 @@ async function runReview(opts: {
 
 async function preparar(cwd: string, diffFile?: string): Promise<string> {
   const local = diffFile
-    ? { diff: readFileSync(resolve(cwd, diffFile), "utf8"), label: diffFile }
+    ? (() => {
+        const path = resolve(cwd, diffFile);
+        if (!existsSync(path)) throw new Error(`No encontré el diff ${diffFile}.`);
+        return { diff: readFileSync(path, "utf8"), label: diffFile };
+      })()
     : collectLocalDiff(cwd);
   if (!local.diff.trim()) throw new Error("No hay diff para revisar.");
   const perfil = leerPerfil();
@@ -174,13 +182,40 @@ function nombreEvento(payload: Record<string, unknown>): string {
   return raw.replace(/[^a-zA-Z]/g, "").toLowerCase();
 }
 
+function esStopCursor(payload: Record<string, unknown>): boolean {
+  return payload.hook_event_name === "stop";
+}
+
+function herramientaShell(tool: string): boolean {
+  const name = tool.toLowerCase();
+  return name === "bash" || name === "shell" || name === "run_terminal_command";
+}
+
+function inputHerramienta(payload: Record<string, unknown>): Record<string, unknown> {
+  const raw = payload.tool_input ?? payload.toolInput;
+  return raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+}
+
+function respuestaStop(payload: Record<string, unknown>, reason: string | null): Record<string, unknown> {
+  if (esStopCursor(payload)) return reason ? { followup_message: reason } : {};
+  if (!reason) return {};
+  return { decision: "block", reason };
+}
+
 async function runHook(): Promise<void> {
   const raw = await readStdin();
   let payload: Record<string, unknown> = {};
   try {
     payload = raw.trim() ? (JSON.parse(raw) as Record<string, unknown>) : {};
   } catch {
-    payload = {};
+    process.stderr.write("Lupa: el hook recibió un JSON ilegible. No bloqueo el turno.\n");
+    replyHook({ continue: true });
+    return;
+  }
+  if (!raw.trim() || !nombreEvento(payload)) {
+    process.stderr.write("Lupa: el hook no trajo un evento reconocible. No bloqueo el turno.\n");
+    replyHook({ continue: true });
+    return;
   }
 
   const event = nombreEvento(payload);
@@ -203,15 +238,26 @@ async function runHook(): Promise<void> {
 
   if (event === "pretooluse" || event === "beforeshellexecution") {
     const tool = String(payload.tool_name || payload.toolName || "");
-    const input = payload.tool_input && typeof payload.tool_input === "object" ? (payload.tool_input as Record<string, unknown>) : {};
+    const input = inputHerramienta(payload);
     const command = String(payload.command || input.command || "");
-    if ((tool === "Bash" || tool === "Shell" || event === "beforeshellexecution") && /\bgit\s+commit\b/.test(command)) {
+    if ((herramientaShell(tool) || event === "beforeshellexecution") && esGitCommit(command)) {
       const result = chequearPrecommit(cwd);
       if (result.pendiente) {
         if (event === "beforeshellexecution") {
           replyHook({
             permission: result.bloquear ? "deny" : "allow",
             user_message: result.mensaje,
+          });
+        } else if (result.bloquear) {
+          replyHook({
+            hookSpecificOutput: {
+              hookEventName: "PreToolUse",
+              permissionDecision: "deny",
+              permissionDecisionReason: result.mensaje,
+            },
+            decision: "deny",
+            reason: result.mensaje,
+            systemMessage: result.mensaje,
           });
         } else {
           replyHook({ systemMessage: result.mensaje });
@@ -230,7 +276,7 @@ async function runHook(): Promise<void> {
         : typeof payload.transcriptPath === "string"
           ? payload.transcriptPath
           : null;
-    for (const text of pedidosDesdeTranscript(transcript)) guardarPedido(cwd, text);
+    for (const text of pedidosDesdeTranscript(transcript, cwd)) guardarPedido(cwd, text);
     if (payload.status === "aborted" || payload.status === "error") {
       replyHook({});
       return;
@@ -238,7 +284,7 @@ async function runHook(): Promise<void> {
     const local = collectLocalDiff(cwd);
     const continued = payload.stop_hook_active === true || payload.stopHookActive === true || Number(payload.loop_count || 0) > 0;
     if (!local.diff.trim()) {
-      replyHook(event === "stop" ? {} : { continue: true, systemMessage: "Lupa: no hubo diff nuevo." });
+      replyHook(esStopCursor(payload) || event === "stop" ? {} : { continue: true, systemMessage: "Lupa: no hubo diff nuevo." });
       return;
     }
     const hash = createHash("sha256").update(local.diff).digest("hex");
@@ -253,7 +299,7 @@ async function runHook(): Promise<void> {
       mkdirSync(resolve(cwd, ".lupa"), { recursive: true });
       writeFileSync(stampPath, createHash("sha256").update(prepared).digest("hex") + "\n", "utf8");
       const aviso = `Lupa abrió el informe. ${coberturaDe(report, leerRevisiones(cwd)).texto}`;
-      replyHook(event === "stop" ? {} : { continue: true, systemMessage: aviso });
+      replyHook(esStopCursor(payload) ? {} : event === "stop" ? {} : { continue: true, systemMessage: aviso });
       return;
     }
 
@@ -271,11 +317,11 @@ async function runHook(): Promise<void> {
     mkdirSync(resolve(cwd, ".lupa"), { recursive: true });
     writeFileSync(pendingPath, hash + "\n", "utf8");
     const reason = razonParaSeguir(cwd, local.diff);
-    replyHook({ decision: "block", reason, followup_message: reason });
+    replyHook(respuestaStop(payload, reason));
   } catch (error) {
     const message = error instanceof Error ? error.message : "error";
     process.stderr.write(`Lupa: ${message}\n`);
-    replyHook({ continue: true, systemMessage: `Lupa no pudo armar el informe: ${message}` });
+    replyHook(esStopCursor(payload) ? {} : { continue: true, systemMessage: `Lupa no pudo armar el informe: ${message}` });
   }
 }
 
@@ -286,7 +332,9 @@ function asegurarPrecommit(cwd: string): void {
     return;
   }
   try {
-    instalarPrecommit(cwd);
+    if (instalarPrecommit(cwd)) {
+      process.stderr.write("Lupa instaló el aviso de pre-commit en .git/hooks/pre-commit. Por defecto solo avisa y no frena el commit.\n");
+    }
   } catch {
     // sin repo git
   }
@@ -296,10 +344,10 @@ function quitarPrecommit(cwd: string): void {
   const hook = resolve(cwd, ".git", "hooks", "pre-commit");
   if (!existsSync(hook)) return;
   const current = readFileSync(hook, "utf8");
-  if (!current.includes(" precommit")) return;
+  if (!current.includes("lupa-precommit") && !current.includes(" precommit")) return;
   const kept = current
     .split("\n")
-    .filter((line) => !line.includes(" precommit"))
+    .filter((line) => !line.includes("lupa-precommit") && !line.includes(" precommit") && !line.includes("lupa.ts") && !line.includes("lupa.mjs"))
     .join("\n");
   writeFileSync(hook, kept, "utf8");
 }
@@ -329,19 +377,41 @@ function chequearPrecommit(cwd: string): { pendiente: boolean; mensaje: string; 
   return { pendiente: true, mensaje, bloquear: modo === "bloquear" };
 }
 
-function instalarPrecommit(cwd: string): void {
+function instalarPrecommit(cwd: string): boolean {
   const hook = resolve(cwd, ".git", "hooks", "pre-commit");
-  const line = `${JSON.stringify(process.execPath)} ${JSON.stringify(process.argv[1])} precommit\n`;
+  const block = lineaHookPrecommit();
   mkdirSync(resolve(cwd, ".git", "hooks"), { recursive: true });
   if (existsSync(hook)) {
     const current = readFileSync(hook, "utf8");
-    if (!current.includes("lupa.mjs") && !current.includes("lupa precommit")) {
-      writeFileSync(hook, current.trimEnd() + "\n" + line, "utf8");
+    if (current.includes("# lupa-precommit")) {
+      const cleaned = current
+        .split("\n")
+        .filter((line, index, lines) => {
+          if (line.includes("# lupa-precommit")) return false;
+          const prev = lines[index - 1] || "";
+          if (prev.includes("# lupa-precommit")) return false;
+          if (line.includes(" precommit") && (line.includes("lupa.ts") || line.includes("lupa.mjs") || line.includes("tsx"))) return false;
+          return true;
+        })
+        .join("\n")
+        .trimEnd();
+      const next = `${cleaned}\n${block}`;
+      if (current.trimEnd() + "\n" === next || current === next) return false;
+      writeFileSync(hook, next.endsWith("\n") ? next : next + "\n", "utf8");
+      chmodSync(hook, 0o755);
+      return false;
     }
+    const cleaned = current
+      .split("\n")
+      .filter((line) => !(line.includes(" precommit") && (line.includes("lupa.ts") || line.includes("lupa.mjs"))))
+      .join("\n")
+      .trimEnd();
+    writeFileSync(hook, `${cleaned}\n${block}`, "utf8");
   } else {
-    writeFileSync(hook, "#!/bin/sh\n" + line, "utf8");
+    writeFileSync(hook, "#!/bin/sh\n" + block, "utf8");
   }
   chmodSync(hook, 0o755);
+  return true;
 }
 
 async function main() {
@@ -451,13 +521,18 @@ async function main() {
 
   if (command === "precommit") {
     if (hasFlag(args, "--instalar")) {
-      instalarPrecommit(process.cwd());
-      console.log("Hook de pre-commit instalado. Por defecto solo avisa.");
+      const nuevo = instalarPrecommit(process.cwd());
+      console.log(nuevo ? "Hook de pre-commit instalado. Por defecto solo avisa y no frena el commit." : "El hook de pre-commit ya estaba instalado. Por defecto solo avisa.");
       return;
     }
-    const result = chequearPrecommit(process.cwd());
-    console.log(result.mensaje);
-    if (result.pendiente && result.bloquear) process.exit(1);
+    try {
+      const result = chequearPrecommit(process.cwd());
+      console.log(result.mensaje);
+      if (result.pendiente && result.bloquear) process.exit(1);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "error";
+      console.error(`Lupa: el chequeo de pre-commit no pudo correr (${message}). El commit sigue.`);
+    }
     return;
   }
 

@@ -21,7 +21,7 @@ El resto queda marcado para ojear, con una línea de por qué.
 
 ## Instalar el plugin en Claude Code
 
-Hace falta Node 20 o superior.
+Hace falta Node 20 o superior, y el comando `node` tiene que estar en el `PATH`. Si falta o es más viejo, `scripts/lupa.sh` corta con un mensaje claro. La licencia del proyecto está en [LICENSE](./LICENSE).
 
 Desde la carpeta de este repo:
 
@@ -85,17 +85,17 @@ cp plugins/lupa-cursor/hooks/hooks.json .cursor/hooks.json
 Cambiá `${CURSOR_PLUGIN_ROOT}` por la ruta absoluta de `plugins/lupa-cursor`.
 
 - `beforeSubmitPrompt` guarda el pedido y responde `{"continue": true}`. Si no, Cursor no manda el prompt.
-- `stop` pide el informe con `followup_message`. También manda `decision: "block"` para los clientes que leen el formato de Claude. No hace falta API key.
-- `beforeShellExecution` avisa si `git commit` deja líneas críticas sin revisar. En modo `bloquear`, niega el comando.
+- `stop` pide el informe solo con `followup_message`. No hace falta API key.
+- `beforeShellExecution` avisa si un `git commit` deja líneas críticas sin revisar, también cuando el comando trae opciones como `git -c ... commit`. En modo `bloquear`, niega el comando.
+- En Claude Code, Codex y la terminal de Grok Build, el modo `bloquear` niega el commit con el esquema de cada cliente.
 
-En la terminal de Grok Build, copiá el hook y poné la ruta absoluta del script:
+En la terminal de Grok Build, generá el hook con la ruta absoluta del script:
 
 ```bash
-mkdir -p .grok/hooks
-cp plugins/lupa-cursor/grok/lupa.json .grok/hooks/lupa.json
+npm run hook-grok
 ```
 
-Editá `.grok/hooks/lupa.json` y reemplazá `plugins/lupa-cursor/scripts/lupa.sh` por la ruta absoluta. Después confiá la carpeta con `/hooks-trust`. La terminal también lee `.cursor/hooks.json`. El `Stop` de la terminal sigue el turno con `decision: "block"`.
+Eso escribe `.grok/hooks/lupa.json` con la ruta absoluta de `plugins/lupa-cursor/scripts/lupa.sh`. El archivo de ejemplo en `plugins/lupa-cursor/grok/lupa.json` trae un marcador y no sirve copiado tal cual: Grok resuelve las rutas relativas respecto del JSON, no respecto de la raíz del repo. Después confiá la carpeta con `/hooks-trust`. La terminal también lee `.cursor/hooks.json`. El `Stop` de la terminal sigue el turno con `decision: "block"`.
 
 Si preferís no instalar el plugin, podés apuntar un hook de usuario. En `~/.codex/hooks.json`:
 
@@ -148,7 +148,9 @@ El perfil vive en `~/.lupa/perfil.json`. El botón **Esto ya lo sé** y las resp
 
 Cada hunk crítico se puede marcar como revisado. Lupa guarda eso por huella del hunk en `.lupa/revisiones.json` y muestra algo como `Revisaste 4 de 6 líneas críticas`. El informe del plugin se abre en `http://127.0.0.1` para que esos botones escriban en disco.
 
-El chequeo de pre-commit se instala solo en el primer hook o en el primer `revisar`. Por defecto avisa y no bloquea. `lupa config precommit bloquear` hace fallar el commit. `lupa config precommit apagado` lo saca. `avisar` lo vuelve a dejar en aviso.
+El chequeo de pre-commit se instala solo en el primer hook o en el primer `revisar`. Lupa deja una sola línea marcada con `# lupa-precommit` y, la primera vez, avisa por stderr qué instaló. Por defecto avisa y no bloquea: si el chequeo falla, el commit sigue. `lupa config precommit bloquear` hace fallar el commit cuando quedan líneas críticas. `lupa config precommit apagado` lo saca. `avisar` lo vuelve a dejar en aviso.
+
+El informe del plugin se abre en `http://127.0.0.1` con un token local. El diff que mira Lupa no incluye `.lupa/` ni `.tours/`.
 
 El informe marca **Fuera de lo pedido** cuando el cambio toca archivos, refactors o extras que el pedido original no menciona. En el plugin, Lupa lee ese pedido del hook de prompt o del transcript. En la demo, lo pegás en el campo opcional.
 
@@ -189,13 +191,16 @@ La demo solo baja diffs de GitHub público.
 npm test
 npm run bundle
 npm run build
+npm run hook-grok
 ```
 
 `npm run bundle` empaqueta el CLI dentro de `plugins/lupa-claude/dist`, `plugins/lupa-codex/dist` y `plugins/lupa-cursor/dist`.
 
 ## Licencias
 
-Ver [THIRD_PARTY.md](./THIRD_PARTY.md).
+El código de Lupa está bajo la licencia MIT. Ver [LICENSE](./LICENSE).
+
+Las piezas de terceros están en [THIRD_PARTY.md](./THIRD_PARTY.md).
 
 ## Licencia
 

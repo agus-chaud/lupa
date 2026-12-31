@@ -22,6 +22,7 @@ export function renderReportHtml(
     interactivo?: boolean;
     recorridoAbierto?: boolean;
     avisoRecorrido?: string;
+    token?: string;
   },
 ): string {
   const revisados = new Set(extra?.revisados || []);
@@ -150,7 +151,8 @@ export function renderReportHtml(
     mermaid.initialize({ startOnLoad: true, securityLevel: "strict", theme: "neutral" });
     async function mandar(body, recargar) {
       if (location.protocol === "file:") return;
-      const response = await fetch("/accion", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      const token = ${JSON.stringify(extra?.token || "")};
+      const response = await fetch("/accion", { method: "POST", headers: { "content-type": "application/json", "x-lupa-token": token }, body: JSON.stringify({ ...body, token }) });
       if (!response.ok) return;
       if (recargar) location.reload();
     }
