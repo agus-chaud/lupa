@@ -1,13 +1,19 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { coberturaDe, marcarRevisado, normalizarRevisiones, revisionesVacias, type RevisionStore } from "@/lib/cobertura";
+import { adaptarInforme, marcarConocidos, normalizarPerfil, perfilVacio, registrarQuiz, resumenPerfil, type Perfil } from "@/lib/perfil";
 import type { Level, Report } from "@/lib/types";
 import { RISK_LABELS } from "@/lib/types";
 
 const LEVEL_KEY = "lupa.nivel";
+const PERFIL_KEY = "lupa.perfil";
+const REV_KEY = "lupa.revisiones";
 
 export function Demo() {
   const [level, setLevel] = useState<Level>("semi");
+  const [perfil, setPerfil] = useState<Perfil>(perfilVacio());
+  const [revisiones, setRevisiones] = useState<RevisionStore>(revisionesVacias());
   const [input, setInput] = useState("");
   const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState("");
@@ -18,22 +24,44 @@ export function Demo() {
 
   useEffect(() => {
     const saved = window.localStorage.getItem(LEVEL_KEY);
-    if (saved === "junior" || saved === "semi" || saved === "senior") setLevel(saved);
+    const nextLevel = saved === "junior" || saved === "semi" || saved === "senior" ? saved : "semi";
+    setLevel(nextLevel);
+    try {
+      setPerfil(normalizarPerfil(JSON.parse(window.localStorage.getItem(PERFIL_KEY) || "null"), nextLevel));
+    } catch {
+      setPerfil(perfilVacio(nextLevel));
+    }
+    try {
+      setRevisiones(normalizarRevisiones(JSON.parse(window.localStorage.getItem(REV_KEY) || "null")));
+    } catch {
+      setRevisiones(revisionesVacias());
+    }
     fetch("/api/status")
       .then((response) => response.json())
       .then((data: { llm: boolean; provider: string | null }) => {
         setStatus(
           data.llm
-            ? `Modelo listo (${data.provider}).`
-            : "Sin clave de modelo: las muestras y el triaje heurístico igual andan.",
+            ? `Modelo de respaldo listo (${data.provider}).`
+            : "Sin clave de modelo: las muestras y el triaje heurístico igual andan. En el plugin, la explicación la escribe el agente de la sesión.",
         );
       })
       .catch(() => setStatus("No pude leer el estado del servidor."));
   }, []);
 
+  function persistPerfil(next: Perfil) {
+    setPerfil(next);
+    window.localStorage.setItem(PERFIL_KEY, JSON.stringify(next));
+  }
+
+  function persistRevisiones(next: RevisionStore) {
+    setRevisiones(next);
+    window.localStorage.setItem(REV_KEY, JSON.stringify(next));
+  }
+
   function choose(next: Level) {
     setLevel(next);
     window.localStorage.setItem(LEVEL_KEY, next);
+    persistPerfil({ ...perfil, nivel: next });
   }
 
   async function analyze(body: Record<string, unknown>) {
@@ -58,6 +86,9 @@ export function Demo() {
     }
   }
 
+  const visible = useMemo(() => (report ? adaptarInforme(report, perfil) : null), [report, perfil]);
+  const cobertura = useMemo(() => (report ? coberturaDe(report, revisiones) : null), [report, revisiones]);
+
   const budget = useMemo(() => {
     if (!report) return "";
     return `Leé ${report.readBudget.mustReadLines} de ${report.readBudget.totalChangedLines} líneas (${report.readBudget.percent}%).`;
@@ -71,9 +102,10 @@ export function Demo() {
         Pegá un PR, un commit, un repo público de GitHub o un diff. Te marco qué leer y qué podés ojear.
       </p>
       <p className="muted">{status}</p>
+      <p className="muted">{resumenPerfil(perfil)}</p>
 
       <section className="panel">
-        <p>Tu nivel</p>
+        <p>Tu nivel de partida</p>
         <div className="row">
           {(["junior", "semi", "senior"] as Level[]).map((item) => (
             <button
@@ -110,32 +142,49 @@ export function Demo() {
         {error ? <p className="error">{error}</p> : null}
       </section>
 
-      {report ? (
+      {visible && report && cobertura ? (
         <section>
-          <h2>{report.title}</h2>
+          <h2>{visible.title}</h2>
           <p className="muted">
-            {report.source.label} · {report.mode} · {budget}
+            {visible.source.label} · {visible.mode} · {budget}
           </p>
-          <p>{report.summary}</p>
+          <p className="cobertura">{cobertura.texto}</p>
+          <p>{visible.summary}</p>
 
           <h2>Leé esto</h2>
-          {report.mustRead.map((item) => (
-            <article className="card risk" key={item.hunkId}>
-              <p className="muted">{item.kinds.map((kind) => RISK_LABELS[kind]).join(" · ")}</p>
-              <strong>
-                {item.file} · L{item.startLine}–{item.endLine}
-              </strong>
-              <p>{item.why}</p>
-              <p>
-                <strong>Qué mirar:</strong> {item.lookFor}
-              </p>
-              <pre>{item.preview}</pre>
-            </article>
-          ))}
+          {visible.mustRead.map((item) => {
+            const reviewed = Boolean(revisiones.hunks[item.huella]);
+            return (
+              <article className="card risk" key={item.hunkId}>
+                <p className="muted">{item.kinds.map((kind) => RISK_LABELS[kind]).join(" · ")}</p>
+                <strong>
+                  {item.file} · L{item.startLine}–{item.endLine}
+                </strong>
+                <p>{item.why}</p>
+                <p>
+                  <strong>Qué mirar:</strong> {item.lookFor}
+                </p>
+                <pre>{item.preview}</pre>
+                <div className="row">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      persistRevisiones(marcarRevisado(revisiones, item.huella, item.hunkId, report.changeId))
+                    }
+                  >
+                    {reviewed ? "Revisado" : "Marcar como revisado"}
+                  </button>
+                  <button type="button" onClick={() => persistPerfil(marcarConocidos(perfil, item.conceptos))}>
+                    Esto ya lo sé
+                  </button>
+                </div>
+              </article>
+            );
+          })}
 
           <h2>Esto lo podés ojear</h2>
           <ul>
-            {report.skim.map((item) => (
+            {visible.skim.map((item) => (
               <li key={item.hunkId}>
                 <code>{item.file}</code> — {item.why}
               </li>
@@ -143,18 +192,18 @@ export function Demo() {
           </ul>
 
           <h2>Diagrama del cambio</h2>
-          <p className="muted">{report.diagram.caption}</p>
-          <Mermaid source={report.diagram.mermaid} />
+          <p className="muted">{visible.diagram.caption}</p>
+          <Mermaid source={visible.diagram.mermaid} />
 
           <h2>Chequeo opcional</h2>
-          <p className="muted">No hace falta para seguir.</p>
+          <p className="muted">No hace falta para seguir. Si respondés, Lupa anota qué conceptos ya sabés.</p>
           {!showQuiz ? (
             <button type="button" onClick={() => setShowQuiz(true)}>
               Quiero 2 o 3 preguntas
             </button>
           ) : (
             <div className="panel">
-              {report.quiz.map((question, index) => (
+              {visible.quiz.map((question, index) => (
                 <fieldset key={question.question}>
                   <legend>{question.question}</legend>
                   {question.choices.map((choice, choiceIndex) => (
@@ -163,7 +212,10 @@ export function Demo() {
                         type="radio"
                         name={`q${index}`}
                         checked={answers[index] === choiceIndex}
-                        onChange={() => setAnswers((prev) => ({ ...prev, [index]: choiceIndex }))}
+                        onChange={() => {
+                          setAnswers((prev) => ({ ...prev, [index]: choiceIndex }));
+                          persistPerfil(registrarQuiz(perfil, question.conceptos || [], choiceIndex === question.answer));
+                        }}
                       />{" "}
                       {choice}
                     </label>

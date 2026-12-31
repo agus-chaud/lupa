@@ -1,6 +1,6 @@
 {
   "name": "lupa",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Lupa: leé el 5-10% del código que escribió un agente, no el 100%.",
   "type": "module",

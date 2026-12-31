@@ -8,7 +8,7 @@ export type RiskKind =
   | "concurrencia"
   | "logica";
 
-export type AnalysisMode = "llm" | "heuristica" | "muestra";
+export type AnalysisMode = "llm" | "heuristica" | "muestra" | "agente";
 
 export interface SourceInfo {
   kind: "diff" | "github" | "muestra" | "local";
@@ -54,6 +54,9 @@ export interface MustReadItem {
   why: string;
   lookFor: string;
   preview: string;
+  conceptos: string[];
+  lineas: number;
+  huella: string;
 }
 
 export interface SkimItem {
@@ -67,6 +70,7 @@ export interface QuizQuestion {
   choices: string[];
   answer: number;
   explain: string;
+  conceptos: string[];
 }
 
 export interface Diagram {
@@ -80,6 +84,7 @@ export interface Report {
   source: SourceInfo;
   level: Level;
   mode: AnalysisMode;
+  changeId: string;
   summary: string;
   readBudget: {
     mustReadLines: number;
@@ -116,3 +121,18 @@ export const RISK_LABELS: Record<RiskKind, string> = {
 export function isLevel(value: unknown): value is Level {
   return value === "junior" || value === "semi" || value === "senior";
 }
+
+export const CONCEPTO_LABELS: Record<string, string> = {
+  seguridad: "seguridad y auth",
+  datos: "datos y persistencia",
+  plata: "plata y pagos",
+  efectos: "efectos externos",
+  concurrencia: "concurrencia",
+  logica: "lógica poco obvia",
+  jwt: "JWT",
+  "auth-bypass": "atajos de autenticación",
+  sql: "SQL armado a mano",
+  "monto-cliente": "monto que manda el cliente",
+  webhook: "webhooks",
+  secretos: "secretos",
+};

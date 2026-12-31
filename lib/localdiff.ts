@@ -34,6 +34,12 @@ function untrackedDiff(cwd: string): string {
   return chunks.join("\n");
 }
 
+export function collectStagedDiff(cwd: string): string {
+  const inside = git(cwd, ["rev-parse", "--is-inside-work-tree"]).trim();
+  if (inside !== "true") return "";
+  return git(cwd, ["diff", "--cached"]);
+}
+
 export function collectLocalDiff(cwd: string): { diff: string; label: string } {
   const inside = git(cwd, ["rev-parse", "--is-inside-work-tree"]).trim();
   if (inside !== "true") {

@@ -7,7 +7,20 @@
             "type": "command",
             "command": "\"${PLUGIN_ROOT}/scripts/lupa.sh\" hook",
             "timeout": 90,
-            "statusMessage": "Lupa está armando el informe del cambio"
+            "statusMessage": "Lupa está preparando el informe del cambio"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${PLUGIN_ROOT}/scripts/lupa.sh\" hook",
+            "timeout": 30,
+            "statusMessage": "Lupa mira si quedan líneas críticas sin revisar"
           }
         ]
       }

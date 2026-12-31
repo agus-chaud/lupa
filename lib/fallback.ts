@@ -50,6 +50,7 @@ function quizFrom(must: HunkScore[], level: Level): QuizQuestion[] {
       explain:
         top.reasons[0] ||
         "Ese hunk concentró las señales de riesgo del triaje.",
+      conceptos: top.kinds.length ? [...top.kinds] : ["logica"],
     });
   }
   questions.push({
@@ -62,6 +63,7 @@ function quizFrom(must: HunkScore[], level: Level): QuizQuestion[] {
     answer: 0,
     explain:
       "Lupa existe para que no leas todo ni aceptes a ciegas: el recorte es el punto.",
+    conceptos: ["logica"],
   });
   if (must.length > 1) {
     questions.push({
@@ -69,6 +71,7 @@ function quizFrom(must: HunkScore[], level: Level): QuizQuestion[] {
       choices: [must[1].hunk.file, "Ninguno, solo hay un archivo", "El README"],
       answer: 0,
       explain: `${must[1].hunk.file} también tuvo señales de riesgo.`,
+      conceptos: must[1].kinds.length ? [...must[1].kinds] : ["logica"],
     });
   }
   return questions.slice(0, 3);
@@ -102,7 +105,7 @@ export function heuristicReport(args: {
     ...(args.extraNotes || []),
     args.mode === "muestra"
       ? "Informe de muestra."
-      : "Sin modelo: el triaje es heurístico (rutas, palabras clave y tree-sitter). Con una clave, el mismo diff se explica con un LLM.",
+      : "Triaje heurístico (rutas, palabras clave y tree-sitter). En el plugin, la explicación la escribe el agente de la sesión. Una clave de modelo es un respaldo, sobre todo para la demo web.",
   ];
 
   return {
@@ -110,6 +113,7 @@ export function heuristicReport(args: {
     source: args.source,
     level: args.level,
     mode: args.mode || "heuristica",
+    changeId: "",
     summary: summaryLead(args.level, title, args.parsed.files.length, args.parsed.totalChangedLines),
     readBudget: {
       mustReadLines,
@@ -125,6 +129,9 @@ export function heuristicReport(args: {
       why: whyForKinds(args.level, item.kinds, item.reasons),
       lookFor: lookFor(args.level, item.kinds),
       preview: item.hunk.preview,
+      conceptos: [],
+      lineas: item.hunk.changedLines,
+      huella: "",
     })),
     skim: skim.map((item) => ({
       file: item.hunk.file,

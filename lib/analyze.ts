@@ -4,6 +4,7 @@ import { fetchGithubDiff, GithubError, parseGithubInput } from "./github";
 import { pickMustRead, scoreHunk } from "./heuristics";
 import { completeJson, detectLlm } from "./llm";
 import { systemPrompt, userPrompt } from "./prompts";
+import { enriquecerInforme } from "./enriquecer";
 import { asKinds, heuristicReport } from "./fallback";
 import { extractSymbols } from "./symbols";
 import type {
@@ -54,7 +55,7 @@ async function resolveInput(input: string, diff?: string): Promise<{
   );
 }
 
-function mergeLlm(
+export function mergeLlm(
   base: Report,
   raw: unknown,
   parsed: ParsedDiff,
@@ -80,6 +81,9 @@ function mergeLlm(
         why: String(row.why || "").slice(0, 500),
         lookFor: String(row.lookFor || "").slice(0, 400),
         preview: hunk.preview,
+        conceptos: [],
+        lineas: hunk.changedLines,
+        huella: "",
       });
     }
   }
@@ -97,6 +101,9 @@ function mergeLlm(
         why: item.reasons[0] || "Señal fuerte de riesgo.",
         lookFor: base.mustRead.find((row) => row.hunkId === item.hunk.id)?.lookFor || "Revisá este hunk.",
         preview: item.hunk.preview,
+        conceptos: [],
+        lineas: item.hunk.changedLines,
+        huella: "",
       });
     }
   }
@@ -142,6 +149,7 @@ function mergeLlm(
         choices,
         answer: Number.isInteger(answer) && answer >= 0 && answer < choices.length ? answer : 0,
         explain: String(row.explain || "").slice(0, 300),
+        conceptos: [],
       });
     }
   }
@@ -189,6 +197,7 @@ export async function analyzeChange(args: {
   diff?: string;
   level?: unknown;
   sourceOverride?: SourceInfo;
+  usarModelo?: boolean;
 }): Promise<Report> {
   const level = clampLevel(args.level);
   const resolved = args.sourceOverride && args.diff
@@ -207,7 +216,8 @@ export async function analyzeChange(args: {
     symbols,
   });
 
-  if (!detectLlm()) return base;
+  const enriched = enriquecerInforme(base, resolved.parsed.raw, resolved.parsed);
+  if (args.usarModelo === false || !detectLlm()) return enriched;
 
   try {
     const scores = resolved.parsed.hunks.map(scoreHunk);
@@ -220,14 +230,14 @@ export async function analyzeChange(args: {
         symbols,
       }),
     );
-    return mergeLlm(base, raw, resolved.parsed);
+    return enriquecerInforme(mergeLlm(enriched, raw, resolved.parsed), resolved.parsed.raw, resolved.parsed);
   } catch (error) {
     const message = error instanceof Error ? error.message : "falló el modelo";
     return {
-      ...base,
+      ...enriched,
       notes: [
         `El modelo no respondió (${message}). Te dejo el triaje heurístico.`,
-        ...base.notes,
+        ...enriched.notes,
       ],
     };
   }

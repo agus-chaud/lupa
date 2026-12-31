@@ -13,16 +13,25 @@ function escapeJson(value: unknown): string {
   return JSON.stringify(value).replace(/</g, "\\u003c");
 }
 
-export function renderReportHtml(report: Report): string {
+export function renderReportHtml(
+  report: Report,
+  extra?: { cobertura?: string; revisados?: string[]; interactivo?: boolean },
+): string {
+  const revisados = new Set(extra?.revisados || []);
   const must = report.mustRead
     .map((item) => {
       const kinds = item.kinds.map((kind) => RISK_LABELS[kind]).join(" · ");
-      return `<article class="card risk">
+      const checked = revisados.has(item.hunkId);
+      return `<article class="card risk" data-hunk="${escapeHtml(item.hunkId)}">
         <p class="kicker">${escapeHtml(kinds)}</p>
         <h3>${escapeHtml(item.file)} <span>L${item.startLine}–${item.endLine}</span></h3>
         <p>${escapeHtml(item.why)}</p>
         <p class="look"><strong>Qué mirar:</strong> ${escapeHtml(item.lookFor)}</p>
         <pre>${escapeHtml(item.preview)}</pre>
+        <p class="acciones">
+          <button type="button" data-accion="revisado" data-hunk="${escapeHtml(item.hunkId)}">${checked ? "Revisado" : "Marcar como revisado"}</button>
+          <button type="button" data-accion="saber" data-hunk="${escapeHtml(item.hunkId)}">Esto ya lo sé</button>
+        </p>
       </article>`;
     })
     .join("\n");
@@ -42,13 +51,15 @@ export function renderReportHtml(report: Report): string {
             `<label><input type="radio" name="q${index}" value="${choiceIndex}"> ${escapeHtml(choice)}</label>`,
         )
         .join("");
-      return `<fieldset data-answer="${question.answer}" data-explain="${escapeHtml(question.explain)}">
+      return `<fieldset data-answer="${question.answer}" data-explain="${escapeHtml(question.explain)}" data-index="${index}">
         <legend>${escapeHtml(question.question)}</legend>
         ${choices}
         <p class="explain" hidden></p>
       </fieldset>`;
     })
     .join("\n");
+
+  const cobertura = extra?.cobertura || "";
 
   return `<!doctype html>
 <html lang="es-AR">
@@ -69,8 +80,9 @@ export function renderReportHtml(report: Report): string {
     pre { overflow:auto; background:#1c1915; color:#f6f1e7; padding:12px; border-radius:10px; font-size: 13px; }
     .mermaid { background: white; border-radius: 12px; padding: 12px; overflow:auto; }
     label { display:block; margin: 6px 0; }
-    button { background: var(--accent); color: white; border: 0; border-radius: 999px; padding: 10px 16px; font: inherit; }
+    button { background: var(--accent); color: white; border: 0; border-radius: 999px; padding: 10px 16px; font: inherit; margin: 4px 6px 0 0; }
     .notes { color:#6b5e4e; }
+    .cobertura { font-weight: 650; }
   </style>
 </head>
 <body>
@@ -78,6 +90,7 @@ export function renderReportHtml(report: Report): string {
     <p class="kicker">Lupa · nivel ${escapeHtml(report.level)} · ${escapeHtml(report.mode)}</p>
     <h1>${escapeHtml(report.title)}</h1>
     <p class="meta">${escapeHtml(report.source.label)} · leer ${report.readBudget.mustReadLines} de ${report.readBudget.totalChangedLines} líneas (${report.readBudget.percent}%)</p>
+    <p class="cobertura" id="cobertura">${escapeHtml(cobertura)}</p>
     <p>${escapeHtml(report.summary)}</p>
 
     <h2>Leé esto</h2>
@@ -91,7 +104,7 @@ export function renderReportHtml(report: Report): string {
     <pre class="mermaid">${escapeHtml(report.diagram.mermaid)}</pre>
 
     <h2>Chequeo opcional</h2>
-    <p class="meta">No hace falta para seguir. Es solo para ver si el cambio te quedó claro.</p>
+    <p class="meta">No hace falta para seguir. Si respondés, Lupa aprende qué conceptos ya sabés.</p>
     <form id="quiz">${quiz || "<p>No hay preguntas para este cambio.</p>"}
       ${report.quiz.length ? '<button type="submit">Ver respuestas</button>' : ""}
     </form>
@@ -102,6 +115,17 @@ export function renderReportHtml(report: Report): string {
   <script type="module">
     import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
     mermaid.initialize({ startOnLoad: true, securityLevel: "strict", theme: "neutral" });
+    async function mandar(body, recargar) {
+      if (location.protocol === "file:") return;
+      const response = await fetch("/accion", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      if (!response.ok) return;
+      if (recargar) location.reload();
+    }
+    document.body.addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-accion]");
+      if (!button) return;
+      mandar({ tipo: button.dataset.accion, hunkId: button.dataset.hunk }, true);
+    });
     const form = document.getElementById("quiz");
     form?.addEventListener("submit", (event) => {
       event.preventDefault();
@@ -112,6 +136,7 @@ export function renderReportHtml(report: Report): string {
         const ok = chosen && Number(chosen.value) === Number(field.dataset.answer);
         explain.hidden = false;
         explain.textContent = (ok ? "Bien. " : "No. ") + (field.dataset.explain || "");
+        if (chosen) mandar({ tipo: "quiz", index: Number(field.dataset.index), choice: Number(chosen.value) }, false);
       }
     });
   </script>

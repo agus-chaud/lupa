@@ -1,12 +1,22 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { analyzeChange } from "../lib/analyze";
-import { readSavedLevel, saveLevel } from "../lib/level-store";
-import { collectLocalDiff } from "../lib/localdiff";
-import { openReport, writeReport } from "../lib/open-report";
-import { isLevel, type Level } from "../lib/types";
+import { analyzeChange, mergeLlm } from "../lib/analyze";
+import { coberturaDe, marcarRevisado } from "../lib/cobertura";
+import { guardarModoPrecommit, guardarRevisiones, leerModoPrecommit, leerRevisiones } from "../lib/cobertura-store";
+import { parseUnifiedDiff } from "../lib/diff";
+import { enriquecerInforme } from "../lib/enriquecer";
+import { heuristicReport } from "../lib/fallback";
+import { abrirInformeLocal, servirInforme } from "../lib/informe-local";
+import { readSavedLevel } from "../lib/level-store";
+import { collectLocalDiff, collectStagedDiff } from "../lib/localdiff";
+import { writeReport } from "../lib/open-report";
+import { escribirPedido, leerInformeAgente, razonParaSeguir } from "../lib/pedido";
+import { marcarConocidos } from "../lib/perfil";
+import { guardarNivelEnPerfil, guardarPerfil, leerPerfil } from "../lib/perfil-store";
+import { extractSymbols } from "../lib/symbols";
+import { isLevel, type Level, type Report } from "../lib/types";
 
 function argValue(args: string[], name: string): string | undefined {
   const index = args.indexOf(name);
@@ -29,10 +39,32 @@ function usage(): never {
 
 Uso:
   lupa revisar [--nivel junior|semi|senior] [--diff archivo] [--open]
+  lupa preparar [--diff archivo]
+  lupa renderizar [--open]
   lupa nivel junior|semi|senior
-  lupa hook          # lee el JSON del hook por stdin
+  lupa perfil
+  lupa saber <concepto>
+  lupa marcar <hunkId>
+  lupa cobertura
+  lupa precommit [--instalar]
+  lupa config precommit avisar|bloquear
+  lupa hook
+  lupa servir
 `);
   process.exit(1);
+}
+
+function usarClave(): boolean {
+  return process.env.LUPA_USAR_CLAVE === "1";
+}
+
+async function baseReport(cwd: string, level: Level, diff: string, label: string): Promise<Report> {
+  return analyzeChange({
+    diff,
+    level,
+    sourceOverride: { kind: "local", label },
+    usarModelo: usarClave(),
+  });
 }
 
 async function runReview(opts: {
@@ -41,7 +73,7 @@ async function runReview(opts: {
   diffFile?: string;
   open: boolean;
   quiet?: boolean;
-}): Promise<{ path: string; skipped: boolean; reason?: string }> {
+}): Promise<{ path: string; skipped: boolean; reason?: string; report?: Report }> {
   let diff = "";
   let label = "diff local";
   if (opts.diffFile) {
@@ -56,18 +88,71 @@ async function runReview(opts: {
     return { path: "", skipped: true, reason: "No hay diff para revisar." };
   }
 
-  const report = await analyzeChange({
-    diff,
-    level: opts.level,
-    sourceOverride: { kind: "local", label },
-  });
+  const report = await baseReport(opts.cwd, opts.level, diff, label);
   const path = writeReport(opts.cwd, report);
-  if (opts.open) openReport(path);
+  if (opts.open) await abrirInformeLocal(opts.cwd);
   if (!opts.quiet) {
     console.log(`Informe: ${path}`);
+    console.log(coberturaDe(report, leerRevisiones(opts.cwd)).texto);
     console.log(report.summary);
   }
-  return { path, skipped: false };
+  return { path, skipped: false, report };
+}
+
+async function preparar(cwd: string, diffFile?: string): Promise<string> {
+  const local = diffFile
+    ? { diff: readFileSync(resolve(cwd, diffFile), "utf8"), label: diffFile }
+    : collectLocalDiff(cwd);
+  if (!local.diff.trim()) throw new Error("No hay diff para revisar.");
+  const perfil = leerPerfil();
+  const path = await escribirPedido({
+    cwd,
+    diff: local.diff,
+    label: local.label,
+    level: perfil.nivel || readSavedLevel(),
+    perfil,
+  });
+  writeFileSync(resolve(cwd, ".lupa", "diff-actual.diff"), local.diff, "utf8");
+  return path;
+}
+
+async function renderizar(cwd: string, open: boolean, mode: "agente" | "heuristica" = "agente"): Promise<Report> {
+  const diffPath = resolve(cwd, ".lupa", "diff-actual.diff");
+  const diff = existsSync(diffPath) ? readFileSync(diffPath, "utf8") : collectLocalDiff(cwd).diff;
+  if (!diff.trim()) throw new Error("No hay diff para renderizar.");
+  const perfil = leerPerfil();
+  const parsed = parseUnifiedDiff(diff);
+  const symbols = await extractSymbols(parsed.hunks);
+  const base = enriquecerInforme(
+    heuristicReport({
+      parsed,
+      source: { kind: "local", label: "diff local" },
+      level: perfil.nivel,
+      symbols,
+    }),
+    diff,
+    parsed,
+  );
+  const raw = mode === "agente" ? leerInformeAgente(cwd) : null;
+  let report = base;
+  if (raw) {
+    report = enriquecerInforme(mergeLlm(base, raw, parsed), diff, parsed);
+    report = { ...report, mode: "agente", notes: ["Explicación del agente de esta sesión.", ...report.notes] };
+  } else if (usarClave()) {
+    report = await baseReport(cwd, perfil.nivel, diff, "diff local");
+  } else if (mode === "agente") {
+    report = {
+      ...base,
+      notes: ["El agente no dejó un JSON válido. Te dejo el triaje heurístico.", ...base.notes],
+    };
+  }
+  writeReport(cwd, report);
+  if (open) await abrirInformeLocal(cwd);
+  return report;
+}
+
+function replyHook(payload: Record<string, unknown>): void {
+  process.stdout.write(JSON.stringify(payload));
 }
 
 async function runHook(): Promise<void> {
@@ -81,52 +166,106 @@ async function runHook(): Promise<void> {
 
   const event = String(payload.hook_event_name || "");
   const cwd = String(payload.cwd || process.cwd());
-  const reply = (message: string) => {
-    process.stdout.write(JSON.stringify({ continue: true, systemMessage: message }));
-  };
 
-  if (payload.stop_hook_active === true) {
-    reply("Lupa: esta vuelta ya se revisó.");
+  if (event === "PreToolUse") {
+    const tool = String(payload.tool_name || "");
+    const input = payload.tool_input && typeof payload.tool_input === "object" ? (payload.tool_input as Record<string, unknown>) : {};
+    const command = String(input.command || "");
+    if (tool === "Bash" && /\bgit\s+commit\b/.test(command)) {
+      const result = chequearPrecommit(cwd);
+      if (result.pendiente) {
+        replyHook({ systemMessage: result.mensaje });
+        return;
+      }
+    }
+    replyHook({});
     return;
   }
 
   try {
     const local = collectLocalDiff(cwd);
     if (!local.diff.trim()) {
-      reply("Lupa: no hubo diff nuevo.");
+      replyHook({ continue: true, systemMessage: "Lupa: no hubo diff nuevo." });
       return;
     }
     const hash = createHash("sha256").update(local.diff).digest("hex");
     const stampPath = resolve(cwd, ".lupa", "ultimo-hash");
+    const pendingPath = resolve(cwd, ".lupa", "pedido-hash");
+
+    if (payload.stop_hook_active === true) {
+      const prepared = existsSync(resolve(cwd, ".lupa", "diff-actual.diff"))
+        ? readFileSync(resolve(cwd, ".lupa", "diff-actual.diff"), "utf8")
+        : local.diff;
+      const report = await renderizar(cwd, process.env.LUPA_NO_OPEN !== "1", "agente");
+      mkdirSync(resolve(cwd, ".lupa"), { recursive: true });
+      writeFileSync(stampPath, createHash("sha256").update(prepared).digest("hex") + "\n", "utf8");
+      replyHook({
+        continue: true,
+        systemMessage: `Lupa abrió el informe. ${coberturaDe(report, leerRevisiones(cwd)).texto}`,
+      });
+      return;
+    }
+
     try {
       const previous = readFileSync(stampPath, "utf8").trim();
       if (previous === hash && event === "Stop") {
-        reply("Lupa: el diff no cambió desde el último informe.");
+        replyHook({ continue: true, systemMessage: "Lupa: el diff no cambió desde el último informe." });
         return;
       }
     } catch {
       // primer informe
     }
 
-    const result = await runReview({
-      cwd,
-      level: readSavedLevel(),
-      open: process.env.LUPA_NO_OPEN !== "1",
-      quiet: true,
+    await preparar(cwd);
+    mkdirSync(resolve(cwd, ".lupa"), { recursive: true });
+    writeFileSync(pendingPath, hash + "\n", "utf8");
+    replyHook({
+      decision: "block",
+      reason: razonParaSeguir(cwd, local.diff),
     });
-    if (!result.skipped) {
-      const { mkdirSync, writeFileSync } = await import("node:fs");
-      mkdirSync(resolve(cwd, ".lupa"), { recursive: true });
-      writeFileSync(stampPath, hash + "\n", "utf8");
-      reply(`Lupa abrió el informe: ${result.path}`);
-      return;
-    }
-    reply(result.reason || "Lupa no armó informe.");
   } catch (error) {
     const message = error instanceof Error ? error.message : "error";
     process.stderr.write(`Lupa: ${message}\n`);
-    reply(`Lupa no pudo armar el informe: ${message}`);
+    replyHook({ continue: true, systemMessage: `Lupa no pudo armar el informe: ${message}` });
   }
+}
+
+function chequearPrecommit(cwd: string): { pendiente: boolean; mensaje: string; bloquear: boolean } {
+  const diff = collectStagedDiff(cwd);
+  if (!diff.trim()) return { pendiente: false, mensaje: "Lupa: no hay diff staged.", bloquear: false };
+  const parsed = parseUnifiedDiff(diff);
+  const report = enriquecerInforme(
+    heuristicReport({
+      parsed,
+      source: { kind: "local", label: "diff staged" },
+      level: leerPerfil().nivel,
+      symbols: [],
+    }),
+    diff,
+    parsed,
+  );
+  const cobertura = coberturaDe(report, leerRevisiones(cwd));
+  const modo = leerModoPrecommit();
+  if (!cobertura.pendientes.length) {
+    return { pendiente: false, mensaje: `Lupa: ${cobertura.texto}`, bloquear: false };
+  }
+  const mensaje = `Lupa: ${cobertura.texto} Falta revisar: ${cobertura.pendientes.join(", ")}.`;
+  return { pendiente: true, mensaje, bloquear: modo === "bloquear" };
+}
+
+function instalarPrecommit(cwd: string): void {
+  const hook = resolve(cwd, ".git", "hooks", "pre-commit");
+  const line = `${JSON.stringify(process.execPath)} ${JSON.stringify(process.argv[1])} precommit\n`;
+  mkdirSync(resolve(cwd, ".git", "hooks"), { recursive: true });
+  if (existsSync(hook)) {
+    const current = readFileSync(hook, "utf8");
+    if (!current.includes("lupa.mjs") && !current.includes("lupa precommit")) {
+      writeFileSync(hook, current.trimEnd() + "\n" + line, "utf8");
+    }
+  } else {
+    writeFileSync(hook, "#!/bin/sh\n" + line, "utf8");
+  }
+  chmodSync(hook, 0o755);
 }
 
 async function main() {
@@ -137,8 +276,21 @@ async function main() {
   if (command === "nivel") {
     const level = args[1];
     if (!isLevel(level)) usage();
-    saveLevel(level);
+    guardarNivelEnPerfil(level);
     console.log(`Nivel guardado: ${level}`);
+    return;
+  }
+
+  if (command === "perfil") {
+    console.log(JSON.stringify(leerPerfil(), null, 2));
+    return;
+  }
+
+  if (command === "saber") {
+    const concepto = args[1];
+    if (!concepto) usage();
+    guardarPerfil(marcarConocidos(leerPerfil(), [concepto]));
+    console.log(`Anotado como sabido: ${concepto}`);
     return;
   }
 
@@ -147,10 +299,71 @@ async function main() {
     return;
   }
 
+  if (command === "servir") {
+    const port = await servirInforme(process.cwd());
+    console.log(`Informe en http://127.0.0.1:${port}/informe`);
+    return;
+  }
+
+  if (command === "preparar") {
+    const path = await preparar(process.cwd(), argValue(args, "--diff"));
+    console.log(path);
+    return;
+  }
+
+  if (command === "renderizar") {
+    const report = await renderizar(process.cwd(), hasFlag(args, "--open"));
+    console.log(`Informe: ${resolve(process.cwd(), ".lupa", "informe.html")}`);
+    console.log(coberturaDe(report, leerRevisiones(process.cwd())).texto);
+    return;
+  }
+
+  if (command === "marcar") {
+    const hunkId = args[1];
+    const reportRaw = readFileSync(resolve(process.cwd(), ".lupa", "informe.json"), "utf8");
+    const report = JSON.parse(reportRaw) as Report;
+    const item = report.mustRead.find((row) => row.hunkId === hunkId);
+    if (!item) {
+      console.error("No encontré ese hunk en el informe actual.");
+      process.exit(2);
+    }
+    guardarRevisiones(process.cwd(), marcarRevisado(leerRevisiones(process.cwd()), item.huella, item.hunkId, report.changeId));
+    writeReport(process.cwd(), report);
+    console.log(coberturaDe(report, leerRevisiones(process.cwd())).texto);
+    return;
+  }
+
+  if (command === "cobertura") {
+    const report = JSON.parse(readFileSync(resolve(process.cwd(), ".lupa", "informe.json"), "utf8")) as Report;
+    const cobertura = coberturaDe(report, leerRevisiones(process.cwd()));
+    console.log(cobertura.texto);
+    if (cobertura.pendientes.length) console.log(`Falta: ${cobertura.pendientes.join(", ")}`);
+    return;
+  }
+
+  if (command === "config") {
+    if (args[1] !== "precommit" || (args[2] !== "avisar" && args[2] !== "bloquear")) usage();
+    guardarModoPrecommit(args[2]);
+    console.log(`Precommit: ${args[2]}`);
+    return;
+  }
+
+  if (command === "precommit") {
+    if (hasFlag(args, "--instalar")) {
+      instalarPrecommit(process.cwd());
+      console.log("Hook de pre-commit instalado. Por defecto solo avisa.");
+      return;
+    }
+    const result = chequearPrecommit(process.cwd());
+    console.log(result.mensaje);
+    if (result.pendiente && result.bloquear) process.exit(1);
+    return;
+  }
+
   if (command === "revisar") {
     const levelArg = argValue(args, "--nivel");
     const level = isLevel(levelArg) ? levelArg : readSavedLevel();
-    if (isLevel(levelArg)) saveLevel(levelArg);
+    if (isLevel(levelArg)) guardarNivelEnPerfil(levelArg);
     const result = await runReview({
       cwd: process.cwd(),
       level,

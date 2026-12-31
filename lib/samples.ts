@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { enriquecerInforme } from "./enriquecer";
 import type { Level, Report } from "./types";
 
 export interface SampleMeta {
@@ -50,6 +51,7 @@ function pagoReport(level: Level): Report {
     },
     level,
     mode: "muestra",
+    changeId: "",
     summary: junior
       ? "Un agente armó el cobro con tarjeta. Hay tres cosas que tenés que leer sí o sí: el atajo de debug en `requireUser`, el cobro en `checkout` y el INSERT armado con texto. El README, el CSS y el test se pueden ojear."
       : senior
@@ -73,6 +75,9 @@ function pagoReport(level: Level): Report {
           : "¿El header llega desde el cliente? ¿Queda prendido en prod?",
         preview:
           '+  if (debug === "1") {\n+    return { sub: "debug-user", role: "admin" };\n+  }',
+        conceptos: ["seguridad", "jwt", "auth-bypass"],
+        lineas: 6,
+        huella: "",
       },
       {
         hunkId: "src/checkout.ts#1",
@@ -90,6 +95,9 @@ function pagoReport(level: Level): Report {
           : "Precio server-side, query parametrizada, transacción, idempotencia del cobro.",
         preview:
           "+  const amount = body.amount;\n+  const charge = await stripe.charges.create({\n+    amount,\n+    currency: \"usd\",\n+    source: body.token,",
+        conceptos: ["plata", "datos", "seguridad", "efectos", "monto-cliente", "sql", "webhook"],
+        lineas: 38,
+        huella: "",
       },
     ],
     skim: [
@@ -136,6 +144,7 @@ function pagoReport(level: Level): Report {
         ],
         answer: 0,
         explain: "El header evita `jwt.verify` y devuelve un admin inventado.",
+        conceptos: ["seguridad", "jwt", "auth-bypass"],
       },
       {
         question: "¿De dónde sale el monto que se cobra?",
@@ -146,6 +155,7 @@ function pagoReport(level: Level): Report {
         ],
         answer: 0,
         explain: "`const amount = body.amount`: el servidor no recalcula el precio.",
+        conceptos: ["plata", "monto-cliente"],
       },
       {
         question: "¿Por qué el INSERT es riesgoso?",
@@ -156,6 +166,7 @@ function pagoReport(level: Level): Report {
         ],
         answer: 0,
         explain: "Concatenar `user.sub` y `amount` abre inyección SQL.",
+        conceptos: ["datos", "sql"],
       },
     ],
     files: [
@@ -168,6 +179,7 @@ function pagoReport(level: Level): Report {
     symbols: ["requireUser", "checkout"],
     notes: [
       "Informe de muestra, pensado para verse igual con o sin clave de modelo.",
+      "En el plugin, esta explicación la escribe el agente de la sesión.",
       "El porcentaje de lectura de este PR chico es alto a propósito: casi todo el código nuevo es riesgoso.",
     ],
   };
@@ -184,6 +196,7 @@ function lupaReport(level: Level): Report {
     },
     level,
     mode: "muestra",
+    changeId: "",
     summary: junior
       ? "Lupa es esta app. Recibe un diff o una URL de GitHub, marca qué hunks leer, explica el cambio según tu nivel, dibuja un diagrama y te ofrece un quiz opcional. Lo que tenés que leer de verdad es cómo baja el diff de GitHub, cómo llama al modelo y cómo arma el informe. La UI y los estilos se pueden ojear."
       : senior
@@ -217,6 +230,7 @@ function lupaReport(level: Level): Report {
         ],
         answer: 0,
         explain: "El producto es triaje de lectura, no un merge bot.",
+        conceptos: ["logica"],
       },
       {
         question: "Si no hay clave de modelo, ¿qué pasa?",
@@ -227,6 +241,7 @@ function lupaReport(level: Level): Report {
         ],
         answer: 0,
         explain: "Las muestras y la heurística cubren el uso sin clave.",
+        conceptos: ["logica"],
       },
     ],
     files: [],
@@ -238,13 +253,13 @@ function lupaReport(level: Level): Report {
 }
 
 export function sampleReport(id: string, level: Level): Report | null {
-  if (id === "pago") return pagoReport(level);
-  if (id === "lupa") return lupaReport(level);
+  if (id === "pago") return enriquecerInforme(pagoReport(level), sampleDiff("pago") || "");
+  if (id === "lupa") return enriquecerInforme(lupaReport(level), sampleDiff("lupa") || "lupa");
   return null;
 }
 
 export function lupaFallbackReport(level: Level): Report {
-  return lupaReport(level);
+  return enriquecerInforme(lupaReport(level), sampleDiff("lupa") || "lupa");
 }
 
 export function sampleDiffOrThrow(id: string): string {
