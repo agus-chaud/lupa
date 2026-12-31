@@ -1,0 +1,121 @@
+import type { Report } from "./types";
+import { RISK_LABELS } from "./types";
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function escapeJson(value: unknown): string {
+  return JSON.stringify(value).replace(/</g, "\\u003c");
+}
+
+export function renderReportHtml(report: Report): string {
+  const must = report.mustRead
+    .map((item) => {
+      const kinds = item.kinds.map((kind) => RISK_LABELS[kind]).join(" · ");
+      return `<article class="card risk">
+        <p class="kicker">${escapeHtml(kinds)}</p>
+        <h3>${escapeHtml(item.file)} <span>L${item.startLine}–${item.endLine}</span></h3>
+        <p>${escapeHtml(item.why)}</p>
+        <p class="look"><strong>Qué mirar:</strong> ${escapeHtml(item.lookFor)}</p>
+        <pre>${escapeHtml(item.preview)}</pre>
+      </article>`;
+    })
+    .join("\n");
+
+  const skim = report.skim
+    .map(
+      (item) =>
+        `<li><code>${escapeHtml(item.file)}</code> — ${escapeHtml(item.why)}</li>`,
+    )
+    .join("\n");
+
+  const quiz = report.quiz
+    .map((question, index) => {
+      const choices = question.choices
+        .map(
+          (choice, choiceIndex) =>
+            `<label><input type="radio" name="q${index}" value="${choiceIndex}"> ${escapeHtml(choice)}</label>`,
+        )
+        .join("");
+      return `<fieldset data-answer="${question.answer}" data-explain="${escapeHtml(question.explain)}">
+        <legend>${escapeHtml(question.question)}</legend>
+        ${choices}
+        <p class="explain" hidden></p>
+      </fieldset>`;
+    })
+    .join("\n");
+
+  return `<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lupa · ${escapeHtml(report.title)}</title>
+  <style>
+    :root { color-scheme: light; --ink:#1c1915; --paper:#f6f1e7; --card:#fffdf8; --accent:#b8501e; --line:#e4d8c4; }
+    * { box-sizing: border-box; }
+    body { margin:0; font: 16px/1.45 "Segoe UI", sans-serif; background: var(--paper); color: var(--ink); }
+    main { max-width: 820px; margin: 0 auto; padding: 24px 16px 64px; }
+    h1 { font-size: 1.8rem; margin: 0 0 8px; }
+    h2 { margin-top: 32px; }
+    .meta, .kicker { color: #6b5e4e; font-size: 0.92rem; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; margin: 12px 0; }
+    .risk { border-left: 4px solid var(--accent); }
+    pre { overflow:auto; background:#1c1915; color:#f6f1e7; padding:12px; border-radius:10px; font-size: 13px; }
+    .mermaid { background: white; border-radius: 12px; padding: 12px; overflow:auto; }
+    label { display:block; margin: 6px 0; }
+    button { background: var(--accent); color: white; border: 0; border-radius: 999px; padding: 10px 16px; font: inherit; }
+    .notes { color:#6b5e4e; }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="kicker">Lupa · nivel ${escapeHtml(report.level)} · ${escapeHtml(report.mode)}</p>
+    <h1>${escapeHtml(report.title)}</h1>
+    <p class="meta">${escapeHtml(report.source.label)} · leer ${report.readBudget.mustReadLines} de ${report.readBudget.totalChangedLines} líneas (${report.readBudget.percent}%)</p>
+    <p>${escapeHtml(report.summary)}</p>
+
+    <h2>Leé esto</h2>
+    ${must || "<p>No hubo hunks de riesgo. Igual ojeá el diff.</p>"}
+
+    <h2>Esto lo podés ojear</h2>
+    <ul>${skim || "<li>Nada para ojear.</li>"}</ul>
+
+    <h2>Diagrama del cambio</h2>
+    <p class="meta">${escapeHtml(report.diagram.caption)}</p>
+    <pre class="mermaid">${escapeHtml(report.diagram.mermaid)}</pre>
+
+    <h2>Chequeo opcional</h2>
+    <p class="meta">No hace falta para seguir. Es solo para ver si el cambio te quedó claro.</p>
+    <form id="quiz">${quiz || "<p>No hay preguntas para este cambio.</p>"}
+      ${report.quiz.length ? '<button type="submit">Ver respuestas</button>' : ""}
+    </form>
+
+    <h2>Notas</h2>
+    <ul class="notes">${report.notes.map((note) => `<li>${escapeHtml(note)}</li>`).join("")}</ul>
+  </main>
+  <script type="module">
+    import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+    mermaid.initialize({ startOnLoad: true, securityLevel: "strict", theme: "neutral" });
+    const form = document.getElementById("quiz");
+    form?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      for (const field of form.querySelectorAll("fieldset")) {
+        const chosen = field.querySelector("input:checked");
+        const explain = field.querySelector(".explain");
+        if (!explain) continue;
+        const ok = chosen && Number(chosen.value) === Number(field.dataset.answer);
+        explain.hidden = false;
+        explain.textContent = (ok ? "Bien. " : "No. ") + (field.dataset.explain || "");
+      }
+    });
+  </script>
+  <script type="application/json" id="lupa-report">${escapeJson(report)}</script>
+</body>
+</html>`;
+}

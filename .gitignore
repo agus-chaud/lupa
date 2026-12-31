@@ -1,0 +1,13 @@
+node_modules
+.next
+out
+.lupa
+*.log
+.env
+.env.*
+.DS_Store
+coverage
+/dist
+AGENTS.md
+tsconfig.tsbuildinfo
+

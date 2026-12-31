@@ -1,0 +1,12 @@
+{
+  "name": "lupa",
+  "description": "Plugin de Lupa para Claude Code",
+  "owner": { "name": "Agus" },
+  "plugins": [
+    {
+      "name": "lupa",
+      "source": "./plugins/lupa-claude",
+      "description": "Triaje de lectura después de cada cambio del agente"
+    }
+  ]
+}

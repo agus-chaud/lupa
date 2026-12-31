@@ -1,0 +1,9 @@
+{
+  "name": "lupa",
+  "displayName": "Lupa",
+  "version": "0.1.0",
+  "description": "Después de un cambio del agente, te dice qué 5-10% leer, te lo explica según tu nivel y abre el informe.",
+  "author": { "name": "Agus" },
+  "license": "MIT",
+  "keywords": ["review", "diff", "agents"]
+}

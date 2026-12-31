@@ -1,0 +1,7 @@
+{
+  "name": "lupa",
+  "version": "0.1.0",
+  "description": "Triaje de lectura para cambios hechos por Codex.",
+  "skills": "./skills/",
+  "hooks": "./hooks/hooks.json"
+}

@@ -1,0 +1,36 @@
+{
+  "name": "lupa",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Lupa: leé el 5-10% del código que escribió un agente, no el 100%.",
+  "type": "module",
+  "scripts": {
+    "dev": "next dev --port 3000",
+    "build": "next build",
+    "start": "next start --port 3000",
+    "test": "tsx --test tests/*.test.ts",
+    "bundle": "node scripts/bundle-plugins.mjs",
+    "self-diff": "node scripts/make-self-diff.mjs",
+    "lupa": "tsx cli/lupa.ts"
+  },
+  "bin": {
+    "lupa": "./cli/lupa.ts"
+  },
+  "dependencies": {
+    "@2h2d/tree-sitter-wasms": "^0.2.4",
+    "mermaid": "^13.0.0",
+    "next": "^16.5.3",
+    "parse-diff": "^0.15.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "web-tree-sitter": "^0.26.11"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.20.0",
+    "typescript": "^5.8.0"
+  }
+}

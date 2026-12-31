@@ -1,0 +1,17 @@
+{
+  "name": "lupa",
+  "plugins": [
+    {
+      "name": "lupa",
+      "source": {
+        "source": "local",
+        "path": "./plugins/lupa-codex"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}
