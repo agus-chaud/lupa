@@ -1,5 +1,6 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join, resolve, sep } from "node:path";
 
 const MAX_TRANSCRIPT = 512_000;
 
@@ -25,8 +26,28 @@ function esPedidoHumano(text: string): boolean {
   return true;
 }
 
-export function pedidosDesdeTranscript(path: string | null | undefined): string[] {
-  if (!path || !existsSync(path)) return [];
+function dentroDe(path: string, root: string): boolean {
+  const base = resolve(root);
+  return path === base || path.startsWith(base.endsWith(sep) ? base : base + sep);
+}
+
+export function transcriptPermitido(path: string, cwd: string): boolean {
+  try {
+    const real = realpathSync(path);
+    return [cwd, homedir(), tmpdir()].some((root) => {
+      try {
+        return dentroDe(real, realpathSync(root));
+      } catch {
+        return dentroDe(real, root);
+      }
+    });
+  } catch {
+    return false;
+  }
+}
+
+export function pedidosDesdeTranscript(path: string | null | undefined, cwd = process.cwd()): string[] {
+  if (!path || !existsSync(path) || !transcriptPermitido(path, cwd)) return [];
   try {
     const size = statSync(path).size;
     if (!size || size > 20_000_000) return [];

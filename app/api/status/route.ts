@@ -10,7 +10,6 @@ export async function GET(request: Request) {
     {
       ok: true,
       llm: Boolean(llm),
-      provider: llm?.provider ?? null,
       signedIn: identity.verified,
       viewer: identity.verified ? identity.name || "sesión" : null,
     },

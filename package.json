@@ -5,6 +5,9 @@
   "description": "Lupa: leé el 5-10% del código que escribió un agente, no el 100%.",
   "license": "MIT",
   "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "next dev --port 3000",
     "build": "next build",
@@ -12,6 +15,7 @@
     "test": "tsx --test tests/*.test.ts",
     "bundle": "node scripts/bundle-plugins.mjs",
     "self-diff": "node scripts/make-self-diff.mjs",
+    "hook-grok": "node scripts/instalar-hook-grok.mjs",
     "lupa": "tsx cli/lupa.ts"
   },
   "bin": {

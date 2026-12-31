@@ -6,7 +6,8 @@ import { perfilVacio, type Perfil } from "./perfil";
 import { conceptosDeTexto } from "./perfil";
 import { adaptarRecorrido, armarRecorrido } from "./recorrido";
 import { medirCambio } from "./tamano";
-import { forzarTrampas } from "./trampas";
+import { detectarTrampas, forzarTrampas } from "./trampas";
+import { scoreHunk } from "./heuristics";
 import type { ParsedDiff, Report } from "./types";
 
 export function enriquecerInforme(
@@ -72,8 +73,50 @@ export function enriquecerInforme(
     recorrido: [],
     tamano: medirCambio(parsed, conTrampas, extra?.umbral || UMBRAL_DEFAULT),
   };
-  filled.recorrido = adaptarRecorrido({ ...filled, recorrido: armarRecorrido(parsed, filled, perfil) }, perfil).recorrido;
-  return filled;
+  const ajustado = acercarPresupuesto(filled, parsed);
+  ajustado.recorrido = adaptarRecorrido({ ...ajustado, recorrido: armarRecorrido(parsed, ajustado, perfil) }, perfil).recorrido;
+  return ajustado;
+}
+
+function acercarPresupuesto(report: Report, parsed: ParsedDiff): Report {
+  const total = parsed.totalChangedLines || 0;
+  if (total < 400) return report;
+  const target = Math.max(1, Math.round(total * 0.1));
+  const trampas = new Set(detectarTrampas(parsed).map((item) => item.hunkId));
+  const score = new Map(parsed.hunks.map((hunk) => [hunk.id, scoreHunk(hunk).score]));
+  const ranked = [...report.mustRead].sort((a, b) => {
+    const trap = Number(trampas.has(b.hunkId)) - Number(trampas.has(a.hunkId));
+    if (trap) return trap;
+    return (score.get(b.hunkId) || 0) - (score.get(a.hunkId) || 0);
+  });
+  const kept: typeof report.mustRead = [];
+  let lines = 0;
+  for (const item of ranked) {
+    const cost = item.lineas || 1;
+    const esTrampa = trampas.has(item.hunkId);
+    if (!esTrampa && kept.length > 0 && lines + Math.min(cost, 40) > target && lines >= Math.round(total * 0.05)) continue;
+    kept.push(item);
+    lines += cost;
+  }
+  if (kept.length === report.mustRead.length) return report;
+  const keptIds = new Set(kept.map((item) => item.hunkId));
+  const skim = [
+    ...report.skim,
+    ...report.mustRead
+      .filter((item) => !keptIds.has(item.hunkId))
+      .map((item) => ({ file: item.file, hunkId: item.hunkId, why: "Quedó fuera del recorte de lectura de este diff grande." })),
+  ];
+  const mustReadLines = kept.reduce((sum, item) => sum + (item.lineas || 0), 0);
+  return {
+    ...report,
+    mustRead: kept,
+    skim,
+    readBudget: {
+      mustReadLines,
+      totalChangedLines: parsed.totalChangedLines,
+      percent: Math.round((mustReadLines / (parsed.totalChangedLines || 1)) * 100),
+    },
+  };
 }
 
 export function diffVacio(): ParsedDiff {

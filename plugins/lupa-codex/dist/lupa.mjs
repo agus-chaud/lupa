@@ -139,8 +139,8 @@ var require_parse_diff = __commonJS({
 
 // cli/lupa.ts
 import { createHash as createHash2 } from "node:crypto";
-import { chmodSync, existsSync as existsSync4, mkdirSync as mkdirSync10, readFileSync as readFileSync8, writeFileSync as writeFileSync9 } from "node:fs";
-import { resolve } from "node:path";
+import { chmodSync, existsSync as existsSync5, mkdirSync as mkdirSync10, readFileSync as readFileSync8, writeFileSync as writeFileSync9 } from "node:fs";
+import { resolve as resolve3 } from "node:path";
 
 // lib/diff.ts
 var import_parse_diff = __toESM(require_parse_diff(), 1);
@@ -1324,15 +1324,25 @@ var ASSERT = /\b(expect\(|assert\.|assert |toEqual\(|toBe\(|toHaveBeenCalled|str
 function esTest(file) {
   return /\.(test|spec)\.[jt]sx?$|(^|\/)(__tests__|tests?|spec)\//i.test(file);
 }
+function esTextoOMuestra(file) {
+  return /\.(md|mdx|txt|rst|diff|patch)$/i.test(file) || /(^|\/)(samples|docs)\//i.test(file) || /(^|\/)(readme|changelog|license|contributing)(\.|$)/i.test(file);
+}
+function esGenerado(file) {
+  return /\.tsbuildinfo$/i.test(file) || /\.map$/i.test(file) || /(^|\/)(dist|build|coverage|out|\.next)\//i.test(file);
+}
 function esConfig(file) {
-  return /(^|\/)(\.github\/workflows\/|Dockerfile|docker-compose|\.env|tsconfig|eslint|biome|ruff|prettier|next\.config|vite\.config|jest\.config|vitest\.config|origin\.ci)/i.test(file) || /\.(ya?ml)$/i.test(file) && /(^|\/)(\.github|ci|workflows)\//i.test(file);
+  if (esGenerado(file) || esTextoOMuestra(file)) return false;
+  return /(^|\/)(\.github\/workflows\/[^/]+|Dockerfile|docker-compose[^/]*|\.env[^/]*|tsconfig(\.[^/]+)?\.json|eslint\.config\.[^/]+|\.eslintrc[^/]*|biome\.jsonc?|ruff\.toml|\.ruff\.toml|prettier\.config\.[^/]+|\.prettierrc[^/]*|next\.config\.[^/]+|vite\.config\.[^/]+|jest\.config\.[^/]+|vitest\.config\.[^/]+|origin\.ci\.[^/]+)$/i.test(file) || /\.(ya?ml)$/i.test(file) && /(^|\/)(\.github|ci|workflows)\//i.test(file);
+}
+function pareceDirectiva(line) {
+  return /^\s*(\/\/|\/\*|#|--|<!--)\s*(eslint-disable|@ts-ignore|@ts-expect-error|@ts-nocheck|noqa|nolint|biome-ignore|prettier-ignore|type:\s*ignore)/i.test(line) || /^\s*#\s*(noqa|type:\s*ignore)\b/i.test(line);
 }
 function esManifiesto(file) {
   return /(^|\/)(package\.json|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|requirements\.txt|go\.mod|Cargo\.toml|Gemfile|pyproject\.toml)$/.test(file);
 }
 function depsNuevas(hunk) {
   if (!/package\.json$/.test(hunk.file)) return false;
-  return /^\+\s*"[^"]+"\s*:\s*"[^"]+"/m.test(hunk.addedText) && /dependencies|devDependencies|optionalDependencies/.test(hunk.addedText + hunk.deletedText + hunk.header);
+  return /^\s*"[^"]+"\s*:\s*"[^"]+"/m.test(hunk.addedText) && /dependencies|devDependencies|optionalDependencies/.test(hunk.addedText + hunk.deletedText + hunk.header);
 }
 function detectarTrampas(parsed) {
   const found = [];
@@ -1340,10 +1350,12 @@ function detectarTrampas(parsed) {
     const added = hunk.addedText;
     const deleted = hunk.deletedText;
     const reasons = [];
-    if (DISABLE.some((re) => re.test(added))) {
+    if (esTextoOMuestra(hunk.file) || esGenerado(hunk.file)) continue;
+    const lineasAgregadas = added.split("\n");
+    if (lineasAgregadas.some((line) => pareceDirectiva(line) && DISABLE.some((re) => re.test(line)))) {
       reasons.push("agrega un silencio de lint o de tipos");
     }
-    if (SKIP_TEST.some((re) => re.test(added))) {
+    if (!esTextoOMuestra(hunk.file) && SKIP_TEST.some((re) => re.test(added)) && (esTest(hunk.file) || /\.(py|go|rs|java|rb)$/i.test(hunk.file))) {
       reasons.push("saltea un test");
     }
     if (esTest(hunk.file) && hunk.deletions > 0 && (hunk.additions === 0 || deleted.split("\n").some((line) => ASSERT.test(line)))) {
@@ -1479,8 +1491,47 @@ ${item.preview}`),
     recorrido: [],
     tamano: medirCambio(parsed, conTrampas, extra?.umbral || UMBRAL_DEFAULT)
   };
-  filled.recorrido = adaptarRecorrido({ ...filled, recorrido: armarRecorrido(parsed, filled, perfil) }, perfil).recorrido;
-  return filled;
+  const ajustado = acercarPresupuesto(filled, parsed);
+  ajustado.recorrido = adaptarRecorrido({ ...ajustado, recorrido: armarRecorrido(parsed, ajustado, perfil) }, perfil).recorrido;
+  return ajustado;
+}
+function acercarPresupuesto(report, parsed) {
+  const total = parsed.totalChangedLines || 0;
+  if (total < 400) return report;
+  const target = Math.max(1, Math.round(total * 0.1));
+  const trampas = new Set(detectarTrampas(parsed).map((item) => item.hunkId));
+  const score = new Map(parsed.hunks.map((hunk) => [hunk.id, scoreHunk(hunk).score]));
+  const ranked = [...report.mustRead].sort((a, b) => {
+    const trap = Number(trampas.has(b.hunkId)) - Number(trampas.has(a.hunkId));
+    if (trap) return trap;
+    return (score.get(b.hunkId) || 0) - (score.get(a.hunkId) || 0);
+  });
+  const kept = [];
+  let lines = 0;
+  for (const item of ranked) {
+    const cost = item.lineas || 1;
+    const esTrampa = trampas.has(item.hunkId);
+    if (!esTrampa && kept.length > 0 && lines + Math.min(cost, 40) > target && lines >= Math.round(total * 0.05)) continue;
+    kept.push(item);
+    lines += cost;
+  }
+  if (kept.length === report.mustRead.length) return report;
+  const keptIds = new Set(kept.map((item) => item.hunkId));
+  const skim = [
+    ...report.skim,
+    ...report.mustRead.filter((item) => !keptIds.has(item.hunkId)).map((item) => ({ file: item.file, hunkId: item.hunkId, why: "Qued\xF3 fuera del recorte de lectura de este diff grande." }))
+  ];
+  const mustReadLines = kept.reduce((sum, item) => sum + (item.lineas || 0), 0);
+  return {
+    ...report,
+    mustRead: kept,
+    skim,
+    readBudget: {
+      mustReadLines,
+      totalChangedLines: parsed.totalChangedLines,
+      percent: Math.round(mustReadLines / (parsed.totalChangedLines || 1) * 100)
+    }
+  };
 }
 
 // lib/copy.ts
@@ -2049,8 +2100,9 @@ function guardarModoPrecommit(modo) {
 }
 
 // lib/pedidos.ts
-import { appendFileSync, existsSync, mkdirSync as mkdirSync4, readFileSync as readFileSync3, statSync } from "node:fs";
-import { join as join4 } from "node:path";
+import { appendFileSync, existsSync, mkdirSync as mkdirSync4, readFileSync as readFileSync3, realpathSync, statSync } from "node:fs";
+import { homedir as homedir2, tmpdir } from "node:os";
+import { join as join4, resolve, sep } from "node:path";
 var MAX_TRANSCRIPT = 512e3;
 function textoDe(content) {
   if (typeof content === "string") return content.trim();
@@ -2068,8 +2120,26 @@ function esPedidoHumano(text) {
   if (text.includes("tool_result") || text.includes("function_call")) return false;
   return true;
 }
-function pedidosDesdeTranscript(path) {
-  if (!path || !existsSync(path)) return [];
+function dentroDe(path, root) {
+  const base = resolve(root);
+  return path === base || path.startsWith(base.endsWith(sep) ? base : base + sep);
+}
+function transcriptPermitido(path, cwd) {
+  try {
+    const real = realpathSync(path);
+    return [cwd, homedir2(), tmpdir()].some((root) => {
+      try {
+        return dentroDe(real, realpathSync(root));
+      } catch {
+        return dentroDe(real, root);
+      }
+    });
+  } catch {
+    return false;
+  }
+}
+function pedidosDesdeTranscript(path, cwd = process.cwd()) {
+  if (!path || !existsSync(path) || !transcriptPermitido(path, cwd)) return [];
   try {
     const size = statSync(path).size;
     if (!size || size > 2e7) return [];
@@ -2126,22 +2196,60 @@ function juntarPedidos(parts) {
 }
 
 // lib/informe-local.ts
+import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
-import { existsSync as existsSync2, mkdirSync as mkdirSync7, readFileSync as readFileSync6, writeFileSync as writeFileSync6 } from "node:fs";
+import { existsSync as existsSync3, mkdirSync as mkdirSync7, readFileSync as readFileSync6, writeFileSync as writeFileSync6 } from "node:fs";
 import { createServer } from "node:http";
 import { join as join7 } from "node:path";
 
+// lib/runner.ts
+import { existsSync as existsSync2 } from "node:fs";
+import { dirname, resolve as resolve2 } from "node:path";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
+function entradaLupa() {
+  const argv = process.argv[1] ? resolve2(process.argv[1]) : "";
+  if (argv && existsSync2(argv)) return argv;
+  return fileURLToPath2(import.meta.url);
+}
+function tsxCli(entry) {
+  const candidates = [
+    resolve2(dirname(entry), "..", "node_modules", "tsx", "dist", "cli.mjs"),
+    resolve2(process.cwd(), "node_modules", "tsx", "dist", "cli.mjs")
+  ];
+  for (const candidate of candidates) {
+    if (existsSync2(candidate)) return candidate;
+  }
+  return null;
+}
+function argvLupa(args) {
+  const entry = entradaLupa();
+  if (entry.endsWith(".ts") || entry.endsWith(".mts") || entry.endsWith(".cts")) {
+    const tsx = tsxCli(entry);
+    if (!tsx) {
+      throw new Error("Lupa no encontr\xF3 tsx para correr el CLI TypeScript. Corr\xE9 npm install en el repo de Lupa.");
+    }
+    return [tsx, entry, ...args];
+  }
+  return [entry, ...args];
+}
+function lineaHookPrecommit() {
+  const argv = [process.execPath, ...argvLupa(["precommit"])].map((part) => JSON.stringify(part)).join(" ");
+  return `# lupa-precommit
+${argv}
+`;
+}
+
 // lib/perfil-store.ts
 import { mkdirSync as mkdirSync6, readFileSync as readFileSync5, writeFileSync as writeFileSync5 } from "node:fs";
-import { homedir as homedir3 } from "node:os";
+import { homedir as homedir4 } from "node:os";
 import { join as join6 } from "node:path";
 
 // lib/level-store.ts
 import { mkdirSync as mkdirSync5, readFileSync as readFileSync4, writeFileSync as writeFileSync4 } from "node:fs";
-import { homedir as homedir2 } from "node:os";
+import { homedir as homedir3 } from "node:os";
 import { join as join5 } from "node:path";
 function storePath() {
-  return join5(homedir2(), ".lupa", "nivel");
+  return join5(homedir3(), ".lupa", "nivel");
 }
 function readSavedLevel() {
   const fromEnv = process.env.LUPA_NIVEL;
@@ -2154,13 +2262,13 @@ function readSavedLevel() {
   return "semi";
 }
 function saveLevel(level) {
-  mkdirSync5(join5(homedir2(), ".lupa"), { recursive: true });
+  mkdirSync5(join5(homedir3(), ".lupa"), { recursive: true });
   writeFileSync4(storePath(), level + "\n", "utf8");
 }
 
 // lib/perfil-store.ts
 function perfilPath() {
-  return join6(homedir3(), ".lupa", "perfil.json");
+  return join6(homedir4(), ".lupa", "perfil.json");
 }
 function leerPerfil() {
   const nivel = readSavedLevel();
@@ -2171,7 +2279,7 @@ function leerPerfil() {
   }
 }
 function guardarPerfil(perfil) {
-  mkdirSync6(join6(homedir3(), ".lupa"), { recursive: true });
+  mkdirSync6(join6(homedir4(), ".lupa"), { recursive: true });
   writeFileSync5(perfilPath(), JSON.stringify(perfil, null, 2) + "\n", "utf8");
   saveLevel(perfil.nivel);
 }
@@ -2299,7 +2407,8 @@ function renderReportHtml(report, extra) {
     mermaid.initialize({ startOnLoad: true, securityLevel: "strict", theme: "neutral" });
     async function mandar(body, recargar) {
       if (location.protocol === "file:") return;
-      const response = await fetch("/accion", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      const token = ${JSON.stringify(extra?.token || "")};
+      const response = await fetch("/accion", { method: "POST", headers: { "content-type": "application/json", "x-lupa-token": token }, body: JSON.stringify({ ...body, token }) });
       if (!response.ok) return;
       if (recargar) location.reload();
     }
@@ -2338,7 +2447,7 @@ function leerInforme(cwd) {
     return null;
   }
 }
-function htmlActual(cwd) {
+function htmlActual(cwd, token = "") {
   const report = leerInforme(cwd);
   if (!report) return "<p>No hay informe.</p>";
   const perfil = leerPerfil();
@@ -2350,24 +2459,75 @@ function htmlActual(cwd) {
     cobertura: cobertura.texto,
     revisados: report.mustRead.filter((item) => revisiones.hunks[item.huella]).map((item) => item.hunkId),
     interactivo: true,
-    recorridoAbierto: recorridoAutomatico(config.recorrido, Boolean(report.tamano?.grande))
+    recorridoAbierto: recorridoAutomatico(config.recorrido, Boolean(report.tamano?.grande)),
+    token
   });
 }
+function hostLocal(host, port) {
+  return host === `127.0.0.1:${port}` || host === `localhost:${port}`;
+}
+function origenLocal(origin, port) {
+  if (!origin) return true;
+  return origin === `http://127.0.0.1:${port}` || origin === `http://localhost:${port}`;
+}
+function tokenDe(req, esperado) {
+  const header = req.headers["x-lupa-token"];
+  const headerToken = Array.isArray(header) ? header[0] : header;
+  if (headerToken && headerToken === esperado) return true;
+  const cookie = req.headers.cookie || "";
+  if (cookie.split(";").some((part) => part.trim() === `lupa_token=${esperado}`)) return true;
+  try {
+    const url = new URL(req.url || "/", "http://127.0.0.1");
+    return url.searchParams.get("token") === esperado;
+  } catch {
+    return false;
+  }
+}
+function leerOCrearToken(cwd) {
+  const path = join7(cwd, ".lupa", "token");
+  try {
+    const saved = readFileSync6(path, "utf8").trim();
+    if (/^[a-f0-9]{32,}$/.test(saved)) return saved;
+  } catch {
+  }
+  const token = randomBytes(24).toString("hex");
+  mkdirSync7(join7(cwd, ".lupa"), { recursive: true });
+  writeFileSync6(path, token + "\n", "utf8");
+  return token;
+}
 function servirInforme(cwd) {
-  return new Promise((resolve2, reject) => {
+  return new Promise((resolve4, reject) => {
+    const token = leerOCrearToken(cwd);
     const server = createServer((req, res) => {
+      const address = server.address();
+      const port = address && typeof address !== "string" ? address.port : 0;
       const host = req.headers.host || "";
-      if (!host.startsWith("127.0.0.1") && !host.startsWith("localhost")) {
+      if (!port || !hostLocal(host, port)) {
         res.writeHead(403);
         res.end("solo local");
         return;
       }
-      if (req.method === "GET" && (req.url === "/" || req.url === "/informe")) {
-        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
-        res.end(htmlActual(cwd));
+      const pathOnly = (req.url || "").split("?")[0];
+      if (req.method === "GET" && (pathOnly === "/" || pathOnly === "/informe")) {
+        if (!tokenDe(req, token)) {
+          res.writeHead(403);
+          res.end("falta el token del informe");
+          return;
+        }
+        res.writeHead(200, {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          "set-cookie": `lupa_token=${token}; HttpOnly; SameSite=Strict; Path=/`
+        });
+        res.end(htmlActual(cwd, token));
         return;
       }
-      if (req.method === "POST" && req.url === "/accion") {
+      if (req.method === "POST" && pathOnly === "/accion") {
+        if (!tokenDe(req, token) || !origenLocal(req.headers.origin, port)) {
+          res.writeHead(403, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: false, error: "pedido local rechazado" }));
+          return;
+        }
         const chunks = [];
         req.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
         req.on("end", () => {
@@ -2393,7 +2553,7 @@ function servirInforme(cwd) {
               throw new Error("acci\xF3n desconocida");
             }
             res.writeHead(200, { "content-type": "application/json" });
-            res.end(JSON.stringify({ ok: true, html: htmlActual(cwd) }));
+            res.end(JSON.stringify({ ok: true, html: htmlActual(cwd, token) }));
           } catch (error) {
             res.writeHead(400, { "content-type": "application/json" });
             res.end(JSON.stringify({ ok: false, error: error instanceof Error ? error.message : "error" }));
@@ -2412,7 +2572,7 @@ function servirInforme(cwd) {
       }
       mkdirSync7(join7(cwd, ".lupa"), { recursive: true });
       writeFileSync6(join7(cwd, ".lupa", "puerto"), String(address.port) + "\n", "utf8");
-      resolve2(address.port);
+      resolve4(address.port);
     });
     server.on("error", reject);
   });
@@ -2420,11 +2580,12 @@ function servirInforme(cwd) {
 async function abrirInformeLocal(cwd) {
   const portFile = join7(cwd, ".lupa", "puerto");
   let port = 0;
-  if (existsSync2(portFile)) {
+  if (existsSync3(portFile)) {
     const saved = Number(readFileSync6(portFile, "utf8").trim());
     if (saved > 0) {
       try {
-        const probe = await fetch(`http://127.0.0.1:${saved}/informe`, { signal: AbortSignal.timeout(400) });
+        const token2 = existsSync3(join7(cwd, ".lupa", "token")) ? readFileSync6(join7(cwd, ".lupa", "token"), "utf8").trim() : "";
+        const probe = await fetch(`http://127.0.0.1:${saved}/informe?token=${encodeURIComponent(token2)}`, { signal: AbortSignal.timeout(400) });
         if (probe.ok) port = saved;
       } catch {
         port = 0;
@@ -2432,16 +2593,15 @@ async function abrirInformeLocal(cwd) {
     }
   }
   if (!port) {
-    const entry = process.argv[1];
-    const child = spawn(process.execPath, [entry, "servir"], {
+    const child = spawn(process.execPath, argvLupa(["servir"]), {
       cwd,
       detached: true,
       stdio: "ignore"
     });
     child.unref();
     for (let i = 0; i < 20; i++) {
-      await new Promise((resolve2) => setTimeout(resolve2, 100));
-      if (!existsSync2(portFile)) continue;
+      await new Promise((resolve4) => setTimeout(resolve4, 100));
+      if (!existsSync3(portFile)) continue;
       const saved = Number(readFileSync6(portFile, "utf8").trim());
       if (saved > 0) {
         port = saved;
@@ -2449,7 +2609,8 @@ async function abrirInformeLocal(cwd) {
       }
     }
   }
-  const url = port ? `http://127.0.0.1:${port}/informe` : join7(cwd, ".lupa", "informe.html");
+  const token = existsSync3(join7(cwd, ".lupa", "token")) ? readFileSync6(join7(cwd, ".lupa", "token"), "utf8").trim() : "";
+  const url = port ? `http://127.0.0.1:${port}/informe?token=${encodeURIComponent(token)}` : join7(cwd, ".lupa", "informe.html");
   if (process.env.LUPA_NO_OPEN !== "1") {
     const platform = process.platform;
     const command = platform === "darwin" ? "open" : platform === "win32" ? "cmd" : "xdg-open";
@@ -2463,10 +2624,70 @@ async function abrirInformeLocal(cwd) {
   return url;
 }
 
+// lib/git-commit.ts
+function tokens2(command) {
+  const out = [];
+  const re = /"([^"\\]|\\.)*"|'([^'\\]|\\.)*'|\S+/g;
+  let match;
+  while (match = re.exec(command)) {
+    out.push(match[0].replace(/^['"]|['"]$/g, ""));
+  }
+  return out;
+}
+function esGit(token) {
+  const base = token.split(/[/\\]/).pop() || token;
+  return base === "git" || base === "git.exe";
+}
+function segmentoEsCommit(segment) {
+  const parts = tokens2(segment);
+  let i = 0;
+  while (i < parts.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(parts[i])) i += 1;
+  if (i >= parts.length || !esGit(parts[i])) return false;
+  let j = i + 1;
+  while (j < parts.length) {
+    const token = parts[j];
+    if (token === "-c" || token === "-C" || token === "--git-dir" || token === "--work-tree" || token === "--namespace" || token === "--config-env") {
+      j += 2;
+      continue;
+    }
+    if (token.startsWith("-")) {
+      j += 1;
+      continue;
+    }
+    return token === "commit";
+  }
+  return false;
+}
+function esGitCommit(command) {
+  return command.split(/&&|\|\||;|\n|\|/).some((segment) => segmentoEsCommit(segment));
+}
+
 // lib/localdiff.ts
 import { execFileSync } from "node:child_process";
-import { existsSync as existsSync3 } from "node:fs";
+import { existsSync as existsSync4 } from "node:fs";
 import { join as join8 } from "node:path";
+
+// lib/artefactos.ts
+var PREFIJOS = [".lupa/", ".tours/"];
+function esArtefactoLupa(file) {
+  const path = file.replace(/\\/g, "/").replace(/^\.\//, "");
+  if (path === ".lupa" || path === ".tours") return true;
+  return PREFIJOS.some((prefix) => path.startsWith(prefix) || path.includes(`/${prefix}`));
+}
+function sinArtefactosLupa(diff) {
+  if (!diff.trim()) return "";
+  const parts = diff.split(/(?=^diff --git )/m);
+  const kept = parts.filter((part) => {
+    const header = part.match(/^diff --git a\/(.+?) b\/(.+)$/m);
+    if (!header) return part.trim().length > 0 && !part.includes(".lupa/") && !part.includes(".tours/");
+    return !esArtefactoLupa(header[1]) && !esArtefactoLupa(header[2]);
+  });
+  return kept.join("").trim() ? kept.join("") : "";
+}
+
+// lib/localdiff.ts
+var VACIO = process.platform === "win32" ? "NUL" : "/dev/null";
+var EXCLUIR = [".", ":(exclude).lupa", ":(exclude).lupa/**", ":(exclude).tours", ":(exclude).tours/**"];
 function git(cwd, args) {
   try {
     return execFileSync("git", args, {
@@ -2483,11 +2704,11 @@ function git(cwd, args) {
 }
 function untrackedDiff(cwd) {
   const listed = git(cwd, ["ls-files", "--others", "--exclude-standard"]);
-  const files = listed.split("\n").map((line) => line.trim()).filter(Boolean).filter((file) => !file.startsWith(".lupa/")).slice(0, 40);
+  const files = listed.split("\n").map((line) => line.trim()).filter(Boolean).filter((file) => !esArtefactoLupa(file)).slice(0, 40);
   const chunks = [];
   for (const file of files) {
-    if (!existsSync3(join8(cwd, file))) continue;
-    const piece = git(cwd, ["diff", "--no-index", "--", "/dev/null", file]);
+    if (!existsSync4(join8(cwd, file))) continue;
+    const piece = git(cwd, ["diff", "--no-index", "--", VACIO, file]);
     if (piece.trim()) chunks.push(piece);
   }
   return chunks.join("\n");
@@ -2495,16 +2716,16 @@ function untrackedDiff(cwd) {
 function collectStagedDiff(cwd) {
   const inside = git(cwd, ["rev-parse", "--is-inside-work-tree"]).trim();
   if (inside !== "true") return "";
-  return git(cwd, ["diff", "--cached"]);
+  return sinArtefactosLupa(git(cwd, ["diff", "--cached", "--", ...EXCLUIR]));
 }
 function collectLocalDiff(cwd) {
   const inside = git(cwd, ["rev-parse", "--is-inside-work-tree"]).trim();
   if (inside !== "true") {
     return { diff: "", label: "sin repo git" };
   }
-  const dirty = git(cwd, ["diff", "HEAD"]);
+  const dirty = sinArtefactosLupa(git(cwd, ["diff", "HEAD", "--", ...EXCLUIR]));
   const extra = untrackedDiff(cwd);
-  const working = [dirty, extra].filter((part) => part.trim()).join("\n");
+  const working = sinArtefactosLupa([dirty, extra].filter((part) => part.trim()).join("\n"));
   if (working.trim()) {
     return { diff: working, label: "cambios locales sin commitear" };
   }
@@ -2512,7 +2733,7 @@ function collectLocalDiff(cwd) {
   if (upstream) {
     const base = git(cwd, ["merge-base", "HEAD", upstream]).trim();
     if (base) {
-      const ranged = git(cwd, ["diff", `${base}...HEAD`]);
+      const ranged = sinArtefactosLupa(git(cwd, ["diff", `${base}...HEAD`, "--", ...EXCLUIR]));
       if (ranged.trim()) {
         return { diff: ranged, label: `commits desde ${upstream}` };
       }
@@ -2523,12 +2744,12 @@ function collectLocalDiff(cwd) {
     if (!exists) continue;
     const base = git(cwd, ["merge-base", "HEAD", branch]).trim();
     if (!base) continue;
-    const ranged = git(cwd, ["diff", `${base}...HEAD`]);
+    const ranged = sinArtefactosLupa(git(cwd, ["diff", `${base}...HEAD`, "--", ...EXCLUIR]));
     if (ranged.trim()) {
       return { diff: ranged, label: `commits desde ${branch}` };
     }
   }
-  const last = git(cwd, ["diff", "HEAD~1", "HEAD"]);
+  const last = sinArtefactosLupa(git(cwd, ["diff", "HEAD~1", "HEAD", "--", ...EXCLUIR]));
   if (last.trim()) return { diff: last, label: "\xFAltimo commit" };
   return { diff: "", label: "sin cambios" };
 }
@@ -2691,7 +2912,9 @@ async function runReview(opts) {
   let diff = "";
   let label3 = "diff local";
   if (opts.diffFile) {
-    diff = readFileSync8(resolve(opts.cwd, opts.diffFile), "utf8");
+    const path2 = resolve3(opts.cwd, opts.diffFile);
+    if (!existsSync5(path2)) throw new Error(`No encontr\xE9 el diff ${opts.diffFile}.`);
+    diff = readFileSync8(path2, "utf8");
     label3 = opts.diffFile;
   } else {
     const local = collectLocalDiff(opts.cwd);
@@ -2712,7 +2935,11 @@ async function runReview(opts) {
   return { path, skipped: false, report };
 }
 async function preparar(cwd, diffFile) {
-  const local = diffFile ? { diff: readFileSync8(resolve(cwd, diffFile), "utf8"), label: diffFile } : collectLocalDiff(cwd);
+  const local = diffFile ? (() => {
+    const path2 = resolve3(cwd, diffFile);
+    if (!existsSync5(path2)) throw new Error(`No encontr\xE9 el diff ${diffFile}.`);
+    return { diff: readFileSync8(path2, "utf8"), label: diffFile };
+  })() : collectLocalDiff(cwd);
   if (!local.diff.trim()) throw new Error("No hay diff para revisar.");
   const perfil = leerPerfil();
   const pedidoOriginal = juntarPedidos(leerPedidosGuardados(cwd));
@@ -2724,12 +2951,12 @@ async function preparar(cwd, diffFile) {
     perfil,
     pedidoOriginal
   });
-  writeFileSync9(resolve(cwd, ".lupa", "diff-actual.diff"), local.diff, "utf8");
+  writeFileSync9(resolve3(cwd, ".lupa", "diff-actual.diff"), local.diff, "utf8");
   return path;
 }
 async function renderizar(cwd, open, mode = "agente") {
-  const diffPath = resolve(cwd, ".lupa", "diff-actual.diff");
-  const diff = existsSync4(diffPath) ? readFileSync8(diffPath, "utf8") : collectLocalDiff(cwd).diff;
+  const diffPath = resolve3(cwd, ".lupa", "diff-actual.diff");
+  const diff = existsSync5(diffPath) ? readFileSync8(diffPath, "utf8") : collectLocalDiff(cwd).diff;
   if (!diff.trim()) throw new Error("No hay diff para renderizar.");
   const perfil = leerPerfil();
   const parsed = parseUnifiedDiff(diff);
@@ -2773,13 +3000,36 @@ function nombreEvento(payload) {
   const raw = String(payload.hook_event_name || payload.hookEventName || "");
   return raw.replace(/[^a-zA-Z]/g, "").toLowerCase();
 }
+function esStopCursor(payload) {
+  return payload.hook_event_name === "stop";
+}
+function herramientaShell(tool) {
+  const name = tool.toLowerCase();
+  return name === "bash" || name === "shell" || name === "run_terminal_command";
+}
+function inputHerramienta(payload) {
+  const raw = payload.tool_input ?? payload.toolInput;
+  return raw && typeof raw === "object" ? raw : {};
+}
+function respuestaStop(payload, reason) {
+  if (esStopCursor(payload)) return reason ? { followup_message: reason } : {};
+  if (!reason) return {};
+  return { decision: "block", reason };
+}
 async function runHook() {
   const raw = await readStdin();
   let payload = {};
   try {
     payload = raw.trim() ? JSON.parse(raw) : {};
   } catch {
-    payload = {};
+    process.stderr.write("Lupa: el hook recibi\xF3 un JSON ilegible. No bloqueo el turno.\n");
+    replyHook({ continue: true });
+    return;
+  }
+  if (!raw.trim() || !nombreEvento(payload)) {
+    process.stderr.write("Lupa: el hook no trajo un evento reconocible. No bloqueo el turno.\n");
+    replyHook({ continue: true });
+    return;
   }
   const event = nombreEvento(payload);
   const roots = Array.isArray(payload.workspace_roots) ? payload.workspace_roots : [];
@@ -2794,15 +3044,26 @@ async function runHook() {
   }
   if (event === "pretooluse" || event === "beforeshellexecution") {
     const tool = String(payload.tool_name || payload.toolName || "");
-    const input = payload.tool_input && typeof payload.tool_input === "object" ? payload.tool_input : {};
+    const input = inputHerramienta(payload);
     const command = String(payload.command || input.command || "");
-    if ((tool === "Bash" || tool === "Shell" || event === "beforeshellexecution") && /\bgit\s+commit\b/.test(command)) {
+    if ((herramientaShell(tool) || event === "beforeshellexecution") && esGitCommit(command)) {
       const result = chequearPrecommit(cwd);
       if (result.pendiente) {
         if (event === "beforeshellexecution") {
           replyHook({
             permission: result.bloquear ? "deny" : "allow",
             user_message: result.mensaje
+          });
+        } else if (result.bloquear) {
+          replyHook({
+            hookSpecificOutput: {
+              hookEventName: "PreToolUse",
+              permissionDecision: "deny",
+              permissionDecisionReason: result.mensaje
+            },
+            decision: "deny",
+            reason: result.mensaje,
+            systemMessage: result.mensaje
           });
         } else {
           replyHook({ systemMessage: result.mensaje });
@@ -2815,7 +3076,7 @@ async function runHook() {
   }
   try {
     const transcript = typeof payload.transcript_path === "string" ? payload.transcript_path : typeof payload.transcriptPath === "string" ? payload.transcriptPath : null;
-    for (const text of pedidosDesdeTranscript(transcript)) guardarPedido(cwd, text);
+    for (const text of pedidosDesdeTranscript(transcript, cwd)) guardarPedido(cwd, text);
     if (payload.status === "aborted" || payload.status === "error") {
       replyHook({});
       return;
@@ -2823,19 +3084,19 @@ async function runHook() {
     const local = collectLocalDiff(cwd);
     const continued = payload.stop_hook_active === true || payload.stopHookActive === true || Number(payload.loop_count || 0) > 0;
     if (!local.diff.trim()) {
-      replyHook(event === "stop" ? {} : { continue: true, systemMessage: "Lupa: no hubo diff nuevo." });
+      replyHook(esStopCursor(payload) || event === "stop" ? {} : { continue: true, systemMessage: "Lupa: no hubo diff nuevo." });
       return;
     }
     const hash = createHash2("sha256").update(local.diff).digest("hex");
-    const stampPath = resolve(cwd, ".lupa", "ultimo-hash");
-    const pendingPath = resolve(cwd, ".lupa", "pedido-hash");
+    const stampPath = resolve3(cwd, ".lupa", "ultimo-hash");
+    const pendingPath = resolve3(cwd, ".lupa", "pedido-hash");
     if (continued) {
-      const prepared = existsSync4(resolve(cwd, ".lupa", "diff-actual.diff")) ? readFileSync8(resolve(cwd, ".lupa", "diff-actual.diff"), "utf8") : local.diff;
+      const prepared = existsSync5(resolve3(cwd, ".lupa", "diff-actual.diff")) ? readFileSync8(resolve3(cwd, ".lupa", "diff-actual.diff"), "utf8") : local.diff;
       const report = await renderizar(cwd, process.env.LUPA_NO_OPEN !== "1", "agente");
-      mkdirSync10(resolve(cwd, ".lupa"), { recursive: true });
+      mkdirSync10(resolve3(cwd, ".lupa"), { recursive: true });
       writeFileSync9(stampPath, createHash2("sha256").update(prepared).digest("hex") + "\n", "utf8");
       const aviso = `Lupa abri\xF3 el informe. ${coberturaDe(report, leerRevisiones(cwd)).texto}`;
-      replyHook(event === "stop" ? {} : { continue: true, systemMessage: aviso });
+      replyHook(esStopCursor(payload) ? {} : event === "stop" ? {} : { continue: true, systemMessage: aviso });
       return;
     }
     try {
@@ -2847,15 +3108,15 @@ async function runHook() {
     } catch {
     }
     await preparar(cwd);
-    mkdirSync10(resolve(cwd, ".lupa"), { recursive: true });
+    mkdirSync10(resolve3(cwd, ".lupa"), { recursive: true });
     writeFileSync9(pendingPath, hash + "\n", "utf8");
     const reason = razonParaSeguir(cwd, local.diff);
-    replyHook({ decision: "block", reason, followup_message: reason });
+    replyHook(respuestaStop(payload, reason));
   } catch (error) {
     const message = error instanceof Error ? error.message : "error";
     process.stderr.write(`Lupa: ${message}
 `);
-    replyHook({ continue: true, systemMessage: `Lupa no pudo armar el informe: ${message}` });
+    replyHook(esStopCursor(payload) ? {} : { continue: true, systemMessage: `Lupa no pudo armar el informe: ${message}` });
   }
 }
 function asegurarPrecommit(cwd) {
@@ -2865,16 +3126,18 @@ function asegurarPrecommit(cwd) {
     return;
   }
   try {
-    instalarPrecommit(cwd);
+    if (instalarPrecommit(cwd)) {
+      process.stderr.write("Lupa instal\xF3 el aviso de pre-commit en .git/hooks/pre-commit. Por defecto solo avisa y no frena el commit.\n");
+    }
   } catch {
   }
 }
 function quitarPrecommit(cwd) {
-  const hook = resolve(cwd, ".git", "hooks", "pre-commit");
-  if (!existsSync4(hook)) return;
+  const hook = resolve3(cwd, ".git", "hooks", "pre-commit");
+  if (!existsSync5(hook)) return;
   const current = readFileSync8(hook, "utf8");
-  if (!current.includes(" precommit")) return;
-  const kept = current.split("\n").filter((line) => !line.includes(" precommit")).join("\n");
+  if (!current.includes("lupa-precommit") && !current.includes(" precommit")) return;
+  const kept = current.split("\n").filter((line) => !line.includes("lupa-precommit") && !line.includes(" precommit") && !line.includes("lupa.ts") && !line.includes("lupa.mjs")).join("\n");
   writeFileSync9(hook, kept, "utf8");
 }
 function chequearPrecommit(cwd) {
@@ -2902,19 +3165,34 @@ function chequearPrecommit(cwd) {
   return { pendiente: true, mensaje, bloquear: modo === "bloquear" };
 }
 function instalarPrecommit(cwd) {
-  const hook = resolve(cwd, ".git", "hooks", "pre-commit");
-  const line = `${JSON.stringify(process.execPath)} ${JSON.stringify(process.argv[1])} precommit
-`;
-  mkdirSync10(resolve(cwd, ".git", "hooks"), { recursive: true });
-  if (existsSync4(hook)) {
+  const hook = resolve3(cwd, ".git", "hooks", "pre-commit");
+  const block = lineaHookPrecommit();
+  mkdirSync10(resolve3(cwd, ".git", "hooks"), { recursive: true });
+  if (existsSync5(hook)) {
     const current = readFileSync8(hook, "utf8");
-    if (!current.includes("lupa.mjs") && !current.includes("lupa precommit")) {
-      writeFileSync9(hook, current.trimEnd() + "\n" + line, "utf8");
+    if (current.includes("# lupa-precommit")) {
+      const cleaned2 = current.split("\n").filter((line, index, lines) => {
+        if (line.includes("# lupa-precommit")) return false;
+        const prev = lines[index - 1] || "";
+        if (prev.includes("# lupa-precommit")) return false;
+        if (line.includes(" precommit") && (line.includes("lupa.ts") || line.includes("lupa.mjs") || line.includes("tsx"))) return false;
+        return true;
+      }).join("\n").trimEnd();
+      const next = `${cleaned2}
+${block}`;
+      if (current.trimEnd() + "\n" === next || current === next) return false;
+      writeFileSync9(hook, next.endsWith("\n") ? next : next + "\n", "utf8");
+      chmodSync(hook, 493);
+      return false;
     }
+    const cleaned = current.split("\n").filter((line) => !(line.includes(" precommit") && (line.includes("lupa.ts") || line.includes("lupa.mjs")))).join("\n").trimEnd();
+    writeFileSync9(hook, `${cleaned}
+${block}`, "utf8");
   } else {
-    writeFileSync9(hook, "#!/bin/sh\n" + line, "utf8");
+    writeFileSync9(hook, "#!/bin/sh\n" + block, "utf8");
   }
   chmodSync(hook, 493);
+  return true;
 }
 async function main() {
   const args = process.argv.slice(2);
@@ -2954,13 +3232,13 @@ async function main() {
   }
   if (command === "renderizar") {
     const report = await renderizar(process.cwd(), hasFlag(args, "--open"));
-    console.log(`Informe: ${resolve(process.cwd(), ".lupa", "informe.html")}`);
+    console.log(`Informe: ${resolve3(process.cwd(), ".lupa", "informe.html")}`);
     console.log(coberturaDe(report, leerRevisiones(process.cwd())).texto);
     return;
   }
   if (command === "marcar") {
     const hunkId = args[1];
-    const reportRaw = readFileSync8(resolve(process.cwd(), ".lupa", "informe.json"), "utf8");
+    const reportRaw = readFileSync8(resolve3(process.cwd(), ".lupa", "informe.json"), "utf8");
     const report = JSON.parse(reportRaw);
     const item = report.mustRead.find((row) => row.hunkId === hunkId);
     if (!item) {
@@ -2973,7 +3251,7 @@ async function main() {
     return;
   }
   if (command === "cobertura") {
-    const report = JSON.parse(readFileSync8(resolve(process.cwd(), ".lupa", "informe.json"), "utf8"));
+    const report = JSON.parse(readFileSync8(resolve3(process.cwd(), ".lupa", "informe.json"), "utf8"));
     const cobertura = coberturaDe(report, leerRevisiones(process.cwd()));
     console.log(cobertura.texto);
     if (cobertura.pendientes.length) console.log(`Falta: ${cobertura.pendientes.join(", ")}`);
@@ -3001,8 +3279,8 @@ async function main() {
     usage();
   }
   if (command === "recorrido") {
-    const path = resolve(process.cwd(), ".tours", "lupa.tour");
-    if (!existsSync4(path)) {
+    const path = resolve3(process.cwd(), ".tours", "lupa.tour");
+    if (!existsSync5(path)) {
       console.error("Todav\xEDa no hay recorrido. Arm\xE1 un informe primero.");
       process.exit(2);
     }
@@ -3011,13 +3289,18 @@ async function main() {
   }
   if (command === "precommit") {
     if (hasFlag(args, "--instalar")) {
-      instalarPrecommit(process.cwd());
-      console.log("Hook de pre-commit instalado. Por defecto solo avisa.");
+      const nuevo = instalarPrecommit(process.cwd());
+      console.log(nuevo ? "Hook de pre-commit instalado. Por defecto solo avisa y no frena el commit." : "El hook de pre-commit ya estaba instalado. Por defecto solo avisa.");
       return;
     }
-    const result = chequearPrecommit(process.cwd());
-    console.log(result.mensaje);
-    if (result.pendiente && result.bloquear) process.exit(1);
+    try {
+      const result = chequearPrecommit(process.cwd());
+      console.log(result.mensaje);
+      if (result.pendiente && result.bloquear) process.exit(1);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "error";
+      console.error(`Lupa: el chequeo de pre-commit no pudo correr (${message}). El commit sigue.`);
+    }
     return;
   }
   if (command === "revisar") {

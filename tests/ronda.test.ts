@@ -177,6 +177,7 @@ test("el hook de Cursor pide el informe con followup_message y el precommit se i
   });
   assert.match(stop, /followup_message/);
   assert.match(stop, /pedido\.md/);
+  assert.equal(stop.includes("\"decision\""), false);
   const hook = readFileSync(join(dir, ".git", "hooks", "pre-commit"), "utf8");
   assert.match(hook, /precommit/);
   mkdirSync(join(dir, ".lupa"), { recursive: true });
@@ -256,5 +257,5 @@ test("precommit apagado saca el hook y el modo bloquear queda guardado", () => {
     encoding: "utf8",
   });
   const hook = readFileSync(join(dir, ".git", "hooks", "pre-commit"), "utf8");
-  assert.equal(hook.includes(" precommit"), false);
+  assert.equal(hook.includes("lupa-precommit"), false);
 });

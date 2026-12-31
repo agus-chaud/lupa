@@ -1,6 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { esArtefactoLupa, sinArtefactosLupa } from "./artefactos";
+
+const VACIO = process.platform === "win32" ? "NUL" : "/dev/null";
+const EXCLUIR = [".", ":(exclude).lupa", ":(exclude).lupa/**", ":(exclude).tours", ":(exclude).tours/**"];
 
 function git(cwd: string, args: string[]): string {
   try {
@@ -23,12 +27,12 @@ function untrackedDiff(cwd: string): string {
     .split("\n")
     .map((line) => line.trim())
     .filter(Boolean)
-    .filter((file) => !file.startsWith(".lupa/"))
+    .filter((file) => !esArtefactoLupa(file))
     .slice(0, 40);
   const chunks: string[] = [];
   for (const file of files) {
     if (!existsSync(join(cwd, file))) continue;
-    const piece = git(cwd, ["diff", "--no-index", "--", "/dev/null", file]);
+    const piece = git(cwd, ["diff", "--no-index", "--", VACIO, file]);
     if (piece.trim()) chunks.push(piece);
   }
   return chunks.join("\n");
@@ -37,7 +41,7 @@ function untrackedDiff(cwd: string): string {
 export function collectStagedDiff(cwd: string): string {
   const inside = git(cwd, ["rev-parse", "--is-inside-work-tree"]).trim();
   if (inside !== "true") return "";
-  return git(cwd, ["diff", "--cached"]);
+  return sinArtefactosLupa(git(cwd, ["diff", "--cached", "--", ...EXCLUIR]));
 }
 
 export function collectLocalDiff(cwd: string): { diff: string; label: string } {
@@ -46,9 +50,9 @@ export function collectLocalDiff(cwd: string): { diff: string; label: string } {
     return { diff: "", label: "sin repo git" };
   }
 
-  const dirty = git(cwd, ["diff", "HEAD"]);
+  const dirty = sinArtefactosLupa(git(cwd, ["diff", "HEAD", "--", ...EXCLUIR]));
   const extra = untrackedDiff(cwd);
-  const working = [dirty, extra].filter((part) => part.trim()).join("\n");
+  const working = sinArtefactosLupa([dirty, extra].filter((part) => part.trim()).join("\n"));
   if (working.trim()) {
     return { diff: working, label: "cambios locales sin commitear" };
   }
@@ -57,7 +61,7 @@ export function collectLocalDiff(cwd: string): { diff: string; label: string } {
   if (upstream) {
     const base = git(cwd, ["merge-base", "HEAD", upstream]).trim();
     if (base) {
-      const ranged = git(cwd, ["diff", `${base}...HEAD`]);
+      const ranged = sinArtefactosLupa(git(cwd, ["diff", `${base}...HEAD`, "--", ...EXCLUIR]));
       if (ranged.trim()) {
         return { diff: ranged, label: `commits desde ${upstream}` };
       }
@@ -69,13 +73,13 @@ export function collectLocalDiff(cwd: string): { diff: string; label: string } {
     if (!exists) continue;
     const base = git(cwd, ["merge-base", "HEAD", branch]).trim();
     if (!base) continue;
-    const ranged = git(cwd, ["diff", `${base}...HEAD`]);
+    const ranged = sinArtefactosLupa(git(cwd, ["diff", `${base}...HEAD`, "--", ...EXCLUIR]));
     if (ranged.trim()) {
       return { diff: ranged, label: `commits desde ${branch}` };
     }
   }
 
-  const last = git(cwd, ["diff", "HEAD~1", "HEAD"]);
+  const last = sinArtefactosLupa(git(cwd, ["diff", "HEAD~1", "HEAD", "--", ...EXCLUIR]));
   if (last.trim()) return { diff: last, label: "último commit" };
   return { diff: "", label: "sin cambios" };
 }

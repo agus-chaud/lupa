@@ -63,10 +63,10 @@ export function Demo() {
     }
     fetch("/api/status")
       .then((response) => response.json())
-      .then((data: { llm: boolean; provider: string | null }) => {
+      .then((data: { llm: boolean }) => {
         setStatus(
           data.llm
-            ? `Modelo de respaldo listo (${data.provider}).`
+            ? "Modelo de respaldo listo."
             : "Sin clave de modelo: las muestras y el triaje heurístico igual andan. En el plugin, la explicación la escribe el agente de la sesión.",
         );
       })

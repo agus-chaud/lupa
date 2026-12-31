@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "plugins/lupa-cursor/scripts/lupa.sh hook",
+            "command": "REEMPLAZAR_POR_RUTA_ABSOLUTA/plugins/lupa-cursor/scripts/lupa.sh hook",
             "timeout": 15
           }
         ]
@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "plugins/lupa-cursor/scripts/lupa.sh hook",
+            "command": "REEMPLAZAR_POR_RUTA_ABSOLUTA/plugins/lupa-cursor/scripts/lupa.sh hook",
             "timeout": 90
           }
         ]
@@ -28,7 +28,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "plugins/lupa-cursor/scripts/lupa.sh hook",
+            "command": "REEMPLAZAR_POR_RUTA_ABSOLUTA/plugins/lupa-cursor/scripts/lupa.sh hook",
             "timeout": 30
           }
         ]

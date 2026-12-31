@@ -18,7 +18,7 @@
       {
         "command": "\"${CURSOR_PLUGIN_ROOT}/scripts/lupa.sh\" hook",
         "timeout": 30,
-        "matcher": "git commit"
+        "matcher": "(^|[\\s;&|])([^\\s]*/)?git(\\.exe)?(\\s+(-[cC]\\s+\\S+|--[\\w.-]+(=\\S+)?|-\\S+))*\\s+commit\\b"
       }
     ]
   }
