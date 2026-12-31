@@ -13,6 +13,8 @@
     "build": "next build",
     "start": "next start --port 3000",
     "test": "node scripts/test.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "eval": "node scripts/eval-triaje.mjs",
     "bundle": "node scripts/bundle-plugins.mjs",
     "self-diff": "node scripts/make-self-diff.mjs",
     "hook-grok": "node scripts/instalar-hook-grok.mjs",

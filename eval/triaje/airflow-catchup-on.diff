@@ -1,0 +1,9 @@
+diff --git a/dags/ventas_dag.py b/dags/ventas_dag.py
+index 1111111..2222222 100644
+--- a/dags/ventas_dag.py
++++ b/dags/ventas_dag.py
+@@ -5,4 +5,4 @@ with DAG(
+     dag_id="ventas",
+-    catchup=False,
++    catchup=True,
+     start_date=datetime(2024, 1, 1),
