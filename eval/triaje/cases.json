@@ -1,0 +1,54 @@
+{
+  "cases": [
+    {
+      "id": "spark-overwrite-pipelines",
+      "diff": "spark-overwrite-pipelines.diff",
+      "expected": "mustRead",
+      "xfail": true,
+      "why": "append -> overwrite + overwriteSchema. Hoy se escapa si el archivo vive bajo pipelines/."
+    },
+    {
+      "id": "spark-overwrite-jobs",
+      "diff": "spark-overwrite-jobs.diff",
+      "expected": "mustRead",
+      "why": "mismo overwrite; hoy entra porque la carpeta se llama jobs"
+    },
+    {
+      "id": "dbt-insert-overwrite",
+      "diff": "dbt-insert-overwrite.diff",
+      "expected": "mustRead",
+      "why": "cambia la estrategia incremental a insert_overwrite"
+    },
+    {
+      "id": "sql-drop-table",
+      "diff": "sql-drop-table.diff",
+      "expected": "mustRead",
+      "why": "borra una tabla"
+    },
+    {
+      "id": "airflow-catchup-on",
+      "diff": "airflow-catchup-on.diff",
+      "expected": "mustRead",
+      "xfail": true,
+      "why": "activar catchup puede disparar muchas corridas históricas. Hoy se escapa."
+    },
+    {
+      "id": "pago-sample",
+      "diff": "pago.diff",
+      "expected": "mustRead",
+      "why": "cambio de cobros"
+    },
+    {
+      "id": "docs-only",
+      "diff": "docs-only.diff",
+      "expected": "skim",
+      "why": "solo documentación"
+    },
+    {
+      "id": "rename-variable",
+      "diff": "rename-variable.diff",
+      "expected": "skim",
+      "why": "renombre local sin efectos"
+    }
+  ]
+}

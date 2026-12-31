@@ -1,0 +1,32 @@
+# Corre en cada push y en cada pull request: instala, tests, tipos, bundle, build y el eval de triaje.
+# origin.ci.ts sigue siendo el CI de Origin; este workflow no lo reemplaza.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Instalar
+        run: npm ci
+      - name: Tests
+        run: npm test
+      - name: Typecheck
+        run: npx tsc --noEmit -p tsconfig.json
+      - name: Bundle de plugins
+        run: npm run bundle
+      - name: Build de la demo
+        run: npm run build
+      - name: Eval de triaje
+        run: node scripts/eval-triaje.mjs

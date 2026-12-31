@@ -1,0 +1,9 @@
+diff --git a/pipelines/ventas_gold.py b/pipelines/ventas_gold.py
+index 1111111..2222222 100644
+--- a/pipelines/ventas_gold.py
++++ b/pipelines/ventas_gold.py
+@@ -10,6 +10,6 @@ def run(spark):
+     df = spark.table("silver.ventas")
+     gold = df.groupBy("fecha").agg(F.sum("monto").alias("monto"))
+-    gold.write.format("delta").mode("append").saveAsTable("gold.ventas_diarias")
++    gold.write.format("delta").mode("overwrite").option("overwriteSchema", "true").saveAsTable("gold.ventas_diarias")
