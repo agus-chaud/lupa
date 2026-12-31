@@ -196,3 +196,7 @@ npm run build
 ## Licencias
 
 Ver [THIRD_PARTY.md](./THIRD_PARTY.md).
+
+## Licencia
+
+Lupa es software de código abierto bajo la licencia MIT. Ver [LICENSE](./LICENSE).
